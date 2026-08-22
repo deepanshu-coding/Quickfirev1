@@ -31,6 +31,9 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
+      # ============================================
+      # FIX 1: Correct BackendRepository.kt
+      # ============================================
       - name: Fix BackendRepository.kt
         run: |
           cat > app/src/main/java/com/enalisis/quickfire/network/BackendRepository.kt << 'EOF'
@@ -41,14 +44,9 @@ jobs:
           import okhttp3.OkHttpClient
           import retrofit2.HttpException
           import retrofit2.Retrofit
-          import com.jakewharton.retrofit2.converter.kotlinx.serialization.asConverterFactory
+          import retrofit2.converter.kotlinx.serialization.asConverterFactory
           import java.util.concurrent.TimeUnit
 
-          /**
-           * Talks to the QuickFire Go backend the user runs on localhost / their
-           * LAN. Every call is a plain one-shot REST request — there is no
-           * streaming state here, the hot path is a single POST to /api/quick/fire.
-           */
           class BackendRepository(private var baseUrl: String) {
 
               private val json = Json {
@@ -75,7 +73,6 @@ jobs:
                       .build()
               }
 
-              /** Call this whenever the user changes the backend URL in Settings. */
               fun updateBaseUrl(url: String) {
                   baseUrl = url
                   retrofit = buildRetrofit(url)
@@ -94,8 +91,6 @@ jobs:
               suspend fun fire(side: String, entryPrice: Double): FireResult =
                   wrapErrors { api.fire(FireRequest(side, entryPrice)) }
 
-              /** Retrofit throws HttpException on non-2xx; unwrap the backend's
-               *  {"error": "..."} body so the UI can show a human message. */
               private suspend inline fun <T> wrapErrors(crossinline block: suspend () -> T): T {
                   try {
                       return block()
@@ -111,6 +106,9 @@ jobs:
           }
           EOF
 
+      # ============================================
+      # FIX 2: Correct QuickFireScreen.kt (with Chart button)
+      # ============================================
       - name: Fix QuickFireScreen.kt
         run: |
           cat > app/src/main/java/com/enalisis/quickfire/ui/QuickFireScreen.kt << 'EOF'
@@ -516,6 +514,9 @@ jobs:
           }
           EOF
 
+      # ============================================
+      # FIX 3: Correct MainActivity.kt (with Chart navigation)
+      # ============================================
       - name: Fix MainActivity.kt
         run: |
           cat > app/src/main/java/com/enalisis/quickfire/MainActivity.kt << 'EOF'
@@ -582,6 +583,9 @@ jobs:
           }
           EOF
 
+      # ============================================
+      # FIX 4: Correct build.gradle.kts (with proper dependencies)
+      # ============================================
       - name: Fix build.gradle.kts
         run: |
           cat > app/build.gradle.kts << 'EOF'
@@ -650,15 +654,17 @@ jobs:
 
               implementation("com.squareup.okhttp3:okhttp:4.12.0")
               implementation("com.squareup.retrofit2:retrofit:2.11.0")
-              implementation("com.jakewharton.retrofit:retrofit2-kotlinx-serialization-converter:1.0.0")
               implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.6.3")
               implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
-              implementation("org.json:json:20240303")
+              implementation("com.squareup.retrofit2:converter-kotlinx-serialization:2.11.0")
 
               debugImplementation("androidx.compose.ui:ui-tooling")
           }
           EOF
 
+      # ============================================
+      # FIX 5: Create DeltaWebSocket.kt
+      # ============================================
       - name: Create DeltaWebSocket.kt
         run: |
           mkdir -p app/src/main/java/com/enalisis/quickfire/network
@@ -761,6 +767,9 @@ jobs:
           }
           EOF
 
+      # ============================================
+      # FIX 6: Create CandleChartScreen.kt
+      # ============================================
       - name: Create CandleChartScreen.kt
         run: |
           mkdir -p app/src/main/java/com/enalisis/quickfire/ui
@@ -941,6 +950,9 @@ jobs:
           }
           EOF
 
+      # ============================================
+      # FIX 7: Create CandleChartViewModel.kt
+      # ============================================
       - name: Create CandleChartViewModel.kt
         run: |
           mkdir -p app/src/main/java/com/enalisis/quickfire/ui
@@ -1009,6 +1021,9 @@ jobs:
           }
           EOF
 
+      # ============================================
+      # BUILD APK
+      # ============================================
       - name: Build debug APK
         run: ./gradlew assembleDebug --no-daemon
 
