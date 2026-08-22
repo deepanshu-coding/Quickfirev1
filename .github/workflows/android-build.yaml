@@ -125,6 +125,7 @@ jobs:
           import androidx.compose.foundation.verticalScroll
           import androidx.compose.material.icons.Icons
           import androidx.compose.material.icons.filled.Settings
+          import androidx.compose.material.icons.filled.ShowChart
           import androidx.compose.material3.*
           import androidx.compose.runtime.*
           import androidx.compose.ui.Alignment
@@ -141,7 +142,10 @@ jobs:
 
           @OptIn(ExperimentalMaterial3Api::class)
           @Composable
-          fun QuickFireApp(viewModel: QuickFireViewModel = viewModel()) {
+          fun QuickFireApp(
+              viewModel: QuickFireViewModel = viewModel(),
+              onShowChart: () -> Unit = {}
+          ) {
               val state by viewModel.uiState.collectAsState()
               var showUrlDialog by remember { mutableStateOf(false) }
 
@@ -151,6 +155,9 @@ jobs:
                           title = { Text("QuickFire", fontWeight = FontWeight.Bold) },
                           actions = {
                               StatusBadges(symbol = state.symbol, connected = state.connected, dryRun = state.dryRun)
+                              IconButton(onClick = onShowChart) {
+                                  Icon(Icons.Filled.ShowChart, contentDescription = "Chart")
+                              }
                               IconButton(onClick = { showUrlDialog = true }) {
                                   Icon(Icons.Filled.Settings, contentDescription = "Backend URL")
                               }
@@ -428,189 +435,4 @@ jobs:
                               ) {
                                   Text(
                                       entry.message,
-                                      color = color,
-                                      style = MaterialTheme.typography.bodySmall,
-                                      modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
-                                  )
-                              }
-                          }
-                      }
-                  }
-              }
-          }
-
-          @Composable
-          private fun NumberField(
-              label: String,
-              value: String,
-              enabled: Boolean,
-              modifier: Modifier = Modifier,
-              large: Boolean = false,
-              onValueChange: (String) -> Unit
-          ) {
-              Column(modifier) {
-                  Text(label, style = MaterialTheme.typography.labelSmall, color = Brand.TextDim)
-                  Spacer(Modifier.height(4.dp))
-                  OutlinedTextField(
-                      value = value,
-                      onValueChange = onValueChange,
-                      enabled = enabled,
-                      singleLine = true,
-                      keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                      textStyle = if (large) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
-                      colors = OutlinedTextFieldDefaults.colors(
-                          focusedContainerColor = Brand.SurfaceAlt,
-                          unfocusedContainerColor = Brand.SurfaceAlt,
-                          disabledContainerColor = Brand.SurfaceAlt,
-                          focusedBorderColor = Brand.Blue,
-                          unfocusedBorderColor = Brand.Border,
-                          disabledBorderColor = Brand.Border,
-                          focusedTextColor = Brand.TextPrimary,
-                          unfocusedTextColor = Brand.TextPrimary,
-                          disabledTextColor = Brand.TextPrimary
-                      ),
-                      modifier = Modifier.fillMaxWidth()
-                  )
-              }
-          }
-
-          @Composable
-          private fun BackendUrlDialog(currentUrl: String, onDismiss: () -> Unit, onSave: (String) -> Unit) {
-              var url by remember { mutableStateOf(currentUrl) }
-              AlertDialog(
-                  onDismissRequest = onDismiss,
-                  containerColor = Brand.Surface,
-                  title = { Text("Backend URL", color = Brand.TextPrimary) },
-                  text = {
-                      OutlinedTextField(
-                          value = url,
-                          onValueChange = { url = it },
-                          singleLine = true,
-                          label = { Text("http://<pc-lan-ip>:8080") },
-                          colors = OutlinedTextFieldDefaults.colors(
-                              focusedBorderColor = Brand.Blue,
-                              unfocusedBorderColor = Brand.Border,
-                              focusedTextColor = Brand.TextPrimary,
-                              unfocusedTextColor = Brand.TextPrimary
-                          )
-                      )
-                  },
-                  confirmButton = {
-                      TextButton(onClick = { onSave(url.trim()) }) { Text("Save", color = Brand.BlueBright) }
-                  },
-                  dismissButton = {
-                      TextButton(onClick = onDismiss) { Text("Cancel", color = Brand.TextDim) }
-                  }
-              )
-          }
-
-          private fun formatNum(v: Double): String {
-              return if (v == v.roundToInt().toDouble()) v.roundToInt().toString() else String.format("%.2f", v)
-          }
-          EOF
-
-      - name: Fix build.gradle.kts
-        run: |
-          cat > app/build.gradle.kts << 'EOF'
-          plugins {
-              id("com.android.application")
-              id("org.jetbrains.kotlin.android")
-              id("org.jetbrains.kotlin.plugin.serialization")
-          }
-
-          android {
-              namespace = "com.enalisis.quickfire"
-              compileSdk = 34
-
-              defaultConfig {
-                  applicationId = "com.enalisis.quickfire"
-                  minSdk = 26
-                  targetSdk = 34
-                  versionCode = 1
-                  versionName = "1.0"
-              }
-
-              buildTypes {
-                  release {
-                      isMinifyEnabled = false
-                      proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-                  }
-                  debug {
-                      isMinifyEnabled = false
-                  }
-              }
-
-              compileOptions {
-                  sourceCompatibility = JavaVersion.VERSION_17
-                  targetCompatibility = JavaVersion.VERSION_17
-              }
-              kotlinOptions {
-                  jvmTarget = "17"
-              }
-
-              buildFeatures {
-                  compose = true
-              }
-              composeOptions {
-                  kotlinCompilerExtensionVersion = "1.5.14"
-              }
-
-              packaging {
-                  resources {
-                      excludes += "/META-INF/{AL2.0,LGPL2.1}"
-                  }
-              }
-          }
-
-          dependencies {
-              implementation("androidx.core:core-ktx:1.13.1")
-              implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.4")
-              implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.4")
-              implementation("androidx.activity:activity-compose:1.9.1")
-
-              implementation(platform("androidx.compose:compose-bom:2024.06.00"))
-              implementation("androidx.compose.ui:ui")
-              implementation("androidx.compose.ui:ui-graphics")
-              implementation("androidx.compose.ui:ui-tooling-preview")
-              implementation("androidx.compose.material3:material3")
-              implementation("androidx.compose.material:material-icons-extended")
-
-              implementation("com.squareup.okhttp3:okhttp:4.12.0")
-              implementation("com.squareup.retrofit2:retrofit:2.11.0")
-              implementation("com.jakewharton.retrofit:retrofit2-kotlinx-serialization-converter:1.0.0")
-              implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.6.3")
-              implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
-
-              debugImplementation("androidx.compose.ui:ui-tooling")
-          }
-          EOF
-
-      - name: Build debug APK
-        run: ./gradlew assembleDebug --no-daemon
-
-      - name: Upload debug APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: app-debug
-          path: android/app/build/outputs/apk/debug/app-debug.apk
-          retention-days: 7
-
-      - name: Build release APK
-        run: ./gradlew assembleRelease --no-daemon
-
-      - name: Upload release APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: app-release-unsigned
-          path: android/app/build/outputs/apk/release/app-release-unsigned.apk
-          retention-days: 7
-
-      - name: Upload build reports on failure
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: build-reports
-          path: |
-            android/app/build/reports/
-            android/app/build/outputs/
-          retention-days: 3
+                                      color = colo
