@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>EnaLisis QuickFire</title>
+<link rel="icon" type="image/png" href="logo.png" />
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <img src="logo.png" alt="EnaLisis" class="logo" />
+    <div class="topbar-right">
+      <span id="symbolBadge" class="badge badge-symbol">—</span>
+      <span id="dryRunBadge" class="badge badge-dryrun">…</span>
+    </div>
+  </header>
+
+  <main class="container">
+
+    <section class="card" id="settingsCard">
+      <div class="card-head">
+        <h2>Settings</h2>
+        <button id="toggleSettings" class="link-btn">Edit</button>
+      </div>
+      <div class="grid" id="settingsForm">
+        <label>Lot (size)
+          <input type="number" id="lots" step="1" min="1" />
+        </label>
+        <label>Leverage
+          <input type="number" id="leverage" step="1" min="1" />
+        </label>
+        <label>TP Distance (pts)
+          <input type="number" id="tpPoints" step="0.5" min="0" />
+        </label>
+        <label>SL Buffer (pts)
+          <input type="number" id="srBuffer" step="0.5" min="0" />
+        </label>
+        <label>Support
+          <input type="number" id="support" step="0.5" min="0" />
+        </label>
+        <label>Resistance
+          <input type="number" id="resistance" step="0.5" min="0" />
+        </label>
+      </div>
+      <div class="card-actions">
+        <button id="saveSettings" class="btn btn-primary">Save Settings</button>
+        <span id="settingsMsg" class="msg"></span>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head"><h2>Quick Fire</h2></div>
+      <label class="entry-label">Entry Price
+        <input type="number" id="entryPrice" step="0.5" min="0" placeholder="e.g. 65000" autofocus />
+      </label>
+      <div class="preview" id="preview"></div>
+      <div class="fire-row">
+        <button id="buyBtn" class="btn btn-buy">BUY</button>
+        <button id="sellBtn" class="btn btn-sell">SELL</button>
+      </div>
+      <div id="fireResult" class="fire-result"></div>
+    </section>
+
+    <section class="card">
+      <div class="card-head"><h2>Activity</h2></div>
+      <ul id="activityList" class="activity-list"></ul>
+    </section>
+
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>
