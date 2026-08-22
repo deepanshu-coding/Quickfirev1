@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  This app only ever talks to the QuickFire backend the user runs
+  themselves on localhost / their own LAN (plain HTTP, never exposed to
+  the internet), so cleartext traffic is allowed app-wide. There is no
+  other network destination in this app.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>
