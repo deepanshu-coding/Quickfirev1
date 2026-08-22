@@ -9,6 +9,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.ShowChart
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -23,8 +24,12 @@ import com.enalisis.quickfire.network.QuickSettings
 import com.enalisis.quickfire.ui.theme.Brand
 import kotlin.math.roundToInt
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun QuickFireApp(viewModel: QuickFireViewModel = viewModel()) {
+fun QuickFireApp(
+    viewModel: QuickFireViewModel = viewModel(),
+    onShowChart: () -> Unit = {}
+) {
     val state by viewModel.uiState.collectAsState()
     var showUrlDialog by remember { mutableStateOf(false) }
 
@@ -34,6 +39,9 @@ fun QuickFireApp(viewModel: QuickFireViewModel = viewModel()) {
                 title = { Text("QuickFire", fontWeight = FontWeight.Bold) },
                 actions = {
                     StatusBadges(symbol = state.symbol, connected = state.connected, dryRun = state.dryRun)
+                    IconButton(onClick = onShowChart) {
+                        Icon(Icons.Filled.ShowChart, contentDescription = "Chart")
+                    }
                     IconButton(onClick = { showUrlDialog = true }) {
                         Icon(Icons.Filled.Settings, contentDescription = "Backend URL")
                     }
