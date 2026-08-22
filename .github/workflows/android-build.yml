@@ -13,7 +13,7 @@ jobs:
     
     defaults:
       run:
-        working-directory: ./android  # Change this to your Android project directory
+        working-directory: ./android
     
     steps:
       - name: Checkout repository
@@ -31,6 +31,28 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
+      - name: Fix BackendRepository.kt import
+        run: |
+          # Fix the import for the Retrofit kotlinx-serialization converter
+          sed -i 's/import retrofit2.converter.kotlinx.serialization.asConverterFactory/import com.jakewharton.retrofit2.converter.kotlinx.serialization.asConverterFactory/' \
+            app/src/main/java/com/enalisis/quickfire/network/BackendRepository.kt
+
+      - name: Fix QuickFireScreen.kt for experimental Material3 API
+        run: |
+          # Add @OptIn annotation to QuickFireApp composable
+          sed -i 's/@Composable\nfun QuickFireApp/@OptIn(ExperimentalMaterial3Api::class)\n@Composable\nfun QuickFireApp/' \
+            app/src/main/java/com/enalisis/quickfire/ui/QuickFireScreen.kt
+          
+          # Also add the import for ExperimentalMaterial3Api
+          sed -i 's/import androidx.compose.material3.MaterialTheme/import androidx.compose.material3.ExperimentalMaterial3Api\nimport androidx.compose.material3.MaterialTheme/' \
+            app/src/main/java/com/enalisis/quickfire/ui/QuickFireScreen.kt
+
+      - name: Fix build.gradle.kts dependencies
+        run: |
+          # Update the retrofit converter dependency to use the correct package
+          sed -i 's/implementation("com.jakewharton.retrofit:retrofit2-kotlinx-serialization-converter:1.0.0")/implementation("com.squareup.retrofit2:converter-kotlinx-serialization:2.11.0")/' \
+            app/build.gradle.kts
+
       - name: Build debug APK
         run: ./gradlew assembleDebug --no-daemon
 
@@ -38,7 +60,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: app-debug
-          path: android/app/build/outputs/apk/debug/app-debug.apk  # Update path if needed
+          path: android/app/build/outputs/apk/debug/app-debug.apk
           retention-days: 7
 
       - name: Build release APK
@@ -50,3 +72,13 @@ jobs:
           name: app-release-unsigned
           path: android/app/build/outputs/apk/release/app-release-unsigned.apk
           retention-days: 7
+
+      - name: Upload build reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-reports
+          path: |
+            android/app/build/reports/
+            android/app/build/outputs/
+          retention-days: 3
