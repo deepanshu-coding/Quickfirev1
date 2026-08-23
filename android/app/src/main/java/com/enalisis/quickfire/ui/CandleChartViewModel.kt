@@ -6,6 +6,7 @@ import com.enalisis.quickfire.network.DeltaWebSocket
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import android.util.Log
 
 class CandleChartViewModel : ViewModel() {
     
@@ -25,9 +26,11 @@ class CandleChartViewModel : ViewModel() {
     
     private fun startWebSocket() {
         viewModelScope.launch {
+            Log.d("CandleChartViewModel", "Connecting WebSocket...")
             webSocket.connect("BTCUSD", _selectedTimeframe.value)
             
             webSocket.candleData.collect { candleData ->
+                Log.d("CandleChartViewModel", "Received candle: ${candleData.close}")
                 val newCandle = Candle(
                     timestamp = candleData.timestamp,
                     open = candleData.open,
@@ -37,24 +40,21 @@ class CandleChartViewModel : ViewModel() {
                     volume = candleData.volume
                 )
                 
-                // Update candles list
                 _candles.update { currentCandles ->
                     if (currentCandles.isNotEmpty() && 
                         currentCandles.last().timestamp == newCandle.timestamp) {
-                        // Replace last candle if same timestamp
                         currentCandles.dropLast(1) + newCandle
                     } else {
-                        // Add new candle
-                        (currentCandles + newCandle).takeLast(200)  // Keep max 200 candles
+                        (currentCandles + newCandle).takeLast(200)
                     }
                 }
+                Log.d("CandleChartViewModel", "Candles count: ${_candles.value.size}")
             }
         }
     }
     
     fun setTimeframe(timeframe: String) {
         _selectedTimeframe.value = timeframe
-        // Reconnect with new timeframe
         webSocket.disconnect()
         startWebSocket()
     }
