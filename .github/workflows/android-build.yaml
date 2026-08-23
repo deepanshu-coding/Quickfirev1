@@ -31,102 +31,197 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      # FIX: BackendRepository without any converter
-      - name: Fix BackendRepository.kt
+      # ============================================
+      # FIX 0: Delete duplicate file
+      # ============================================
+      - name: Delete duplicate files
         run: |
-          cat > app/src/main/java/com/enalisis/quickfire/network/BackendRepository.kt << 'EOF'
+          rm -f "app/src/main/java/com/enalisis/quickfire/network/Delta websocket.kt" || true
+          rm -f "app/src/main/java/com/enalisis/quickfire/network/DeltaWebSocket.kt.bak" || true
+          rm -f "app/src/main/java/com/enalisis/quickfire/ui/CandleChartScreen.kt.bak" || true
+          rm -f "app/src/main/java/com/enalisis/quickfire/ui/CandleChartViewModel.kt.bak" || true
+
+      # ============================================
+      # FIX 1: Correct ApiService.kt (Retrofit restored)
+      # ============================================
+      - name: Fix ApiService.kt
+        run: |
+          cat > app/src/main/java/com/enalisis/quickfire/network/ApiService.kt << 'EOF'
           package com.enalisis.quickfire.network
 
-          import kotlinx.serialization.json.Json
-          import kotlinx.serialization.decodeFromString
-          import kotlinx.serialization.encodeToString
-          import okhttp3.MediaType.Companion.toMediaType
-          import okhttp3.OkHttpClient
-          import okhttp3.Request
-          import okhttp3.RequestBody.Companion.toRequestBody
-          import java.util.concurrent.TimeUnit
+          import retrofit2.http.Body
+          import retrofit2.http.GET
+          import retrofit2.http.POST
 
-          class BackendRepository(private var baseUrl: String) {
+          interface ApiService {
+              @GET("api/health")
+              suspend fun getHealth(): HealthResponse
 
-              private val json = Json {
-                  ignoreUnknownKeys = true
-                  explicitNulls = false
-                  coerceInputValues = true
-              }
+              @GET("api/quick/settings")
+              suspend fun getSettings(): QuickSettings
 
-              private val client = OkHttpClient.Builder()
-                  .connectTimeout(4, TimeUnit.SECONDS)
-                  .readTimeout(8, TimeUnit.SECONDS)
-                  .writeTimeout(8, TimeUnit.SECONDS)
-                  .build()
+              @POST("api/quick/settings")
+              suspend fun saveSettings(@Body settings: QuickSettings): QuickSettings
 
-              suspend fun getHealth(): HealthResponse {
-                  val request = Request.Builder()
-                      .url("${baseUrl.trimEnd('/')}/api/health")
-                      .get()
-                      .build()
-                  client.newCall(request).execute().use { response ->
-                      val body = response.body?.string() ?: return HealthResponse()
-                      return json.decodeFromString(body)
-                  }
-              }
+              @POST("api/quick/fire")
+              suspend fun fire(@Body request: FireRequest): FireResult
 
-              suspend fun getSettings(): QuickSettings {
-                  val request = Request.Builder()
-                      .url("${baseUrl.trimEnd('/')}/api/quick/settings")
-                      .get()
-                      .build()
-                  client.newCall(request).execute().use { response ->
-                      val body = response.body?.string() ?: return QuickSettings()
-                      return json.decodeFromString(body)
-                  }
-              }
-
-              suspend fun saveSettings(settings: QuickSettings): QuickSettings {
-                  val body = json.encodeToString(settings).toRequestBody("application/json".toMediaType())
-                  val request = Request.Builder()
-                      .url("${baseUrl.trimEnd('/')}/api/quick/settings")
-                      .post(body)
-                      .build()
-                  client.newCall(request).execute().use { response ->
-                      val respBody = response.body?.string() ?: return QuickSettings()
-                      return json.decodeFromString(respBody)
-                  }
-              }
-
-              suspend fun fire(side: String, entryPrice: Double): FireResult {
-                  val requestBody = json.encodeToString(FireRequest(side, entryPrice))
-                      .toRequestBody("application/json".toMediaType())
-                  val request = Request.Builder()
-                      .url("${baseUrl.trimEnd('/')}/api/quick/fire")
-                      .post(requestBody)
-                      .build()
-                  client.newCall(request).execute().use { response ->
-                      val respBody = response.body?.string() ?: return FireResult()
-                      return json.decodeFromString(respBody)
-                  }
-              }
-
-              suspend fun getActivity(): List<ActivityEntry> {
-                  val request = Request.Builder()
-                      .url("${baseUrl.trimEnd('/')}/api/activity")
-                      .get()
-                      .build()
-                  client.newCall(request).execute().use { response ->
-                      val body = response.body?.string() ?: return emptyList()
-                      return json.decodeFromString(body)
-                  }
-              }
-
-              fun updateBaseUrl(url: String) {
-                  baseUrl = url
-              }
-
-              fun currentBaseUrl(): String = baseUrl
+              @GET("api/activity")
+              suspend fun getActivity(): List<ActivityEntry>
           }
           EOF
 
-      # FIX: QuickFireScreen with Chart button
+      # ============================================
+      # FIX 2: Correct build.gradle.kts (Retrofit restored)
+      # ============================================
+      - name: Fix build.gradle.kts
+        run: |
+          cat > app/build.gradle.kts << 'EOF'
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+              id("org.jetbrains.kotlin.plugin.serialization")
+          }
+
+          android {
+              namespace = "com.enalisis.quickfire"
+              compileSdk = 34
+
+              defaultConfig {
+                  applicationId = "com.enalisis.quickfire"
+                  minSdk = 26
+                  targetSdk = 34
+                  versionCode = 1
+                  versionName = "1.0"
+              }
+
+              buildTypes {
+                  release {
+                      isMinifyEnabled = false
+                      proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+                  }
+                  debug {
+                      isMinifyEnabled = false
+                  }
+              }
+
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions {
+                  jvmTarget = "17"
+              }
+
+              buildFeatures {
+                  compose = true
+              }
+              composeOptions {
+                  kotlinCompilerExtensionVersion = "1.5.14"
+              }
+
+              packaging {
+                  resources {
+                      excludes += "/META-INF/{AL2.0,LGPL2.1}"
+                  }
+              }
+          }
+
+          dependencies {
+              implementation("androidx.core:core-ktx:1.13.1")
+              implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.4")
+              implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.4")
+              implementation("androidx.activity:activity-compose:1.9.1")
+
+              implementation(platform("androidx.compose:compose-bom:2024.06.00"))
+              implementation("androidx.compose.ui:ui")
+              implementation("androidx.compose.ui:ui-graphics")
+              implementation("androidx.compose.ui:ui-tooling-preview")
+              implementation("androidx.compose.material3:material3")
+              implementation("androidx.compose.material:material-icons-extended")
+
+              implementation("com.squareup.okhttp3:okhttp:4.12.0")
+              implementation("com.squareup.retrofit2:retrofit:2.11.0")
+              implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.6.0")
+              implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+
+              debugImplementation("androidx.compose.ui:ui-tooling")
+          }
+          EOF
+
+      # ============================================
+      # FIX 3: Correct MainActivity.kt (with @OptIn)
+      # ============================================
+      - name: Fix MainActivity.kt
+        run: |
+          cat > app/src/main/java/com/enalisis/quickfire/MainActivity.kt << 'EOF'
+          package com.enalisis.quickfire
+
+          import android.os.Bundle
+          import androidx.activity.ComponentActivity
+          import androidx.activity.compose.setContent
+          import androidx.compose.foundation.layout.fillMaxSize
+          import androidx.compose.foundation.layout.padding
+          import androidx.compose.material.icons.Icons
+          import androidx.compose.material.icons.filled.ArrowBack
+          import androidx.compose.material3.*
+          import androidx.compose.runtime.*
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.graphics.Color
+          import androidx.compose.ui.unit.dp
+          import com.enalisis.quickfire.ui.CandleChartScreen
+          import com.enalisis.quickfire.ui.QuickFireApp
+          import com.enalisis.quickfire.ui.theme.QuickFireTheme
+
+          @OptIn(ExperimentalMaterial3Api::class)
+          class MainActivity : ComponentActivity() {
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  setContent {
+                      QuickFireTheme {
+                          Surface(
+                              modifier = Modifier.fillMaxSize(),
+                              color = MaterialTheme.colorScheme.background
+                          ) {
+                              var showChart by remember { mutableStateOf(false) }
+                              
+                              if (showChart) {
+                                  Scaffold(
+                                      topBar = {
+                                          TopAppBar(
+                                              title = { Text("Candle Chart") },
+                                              navigationIcon = {
+                                                  IconButton(onClick = { showChart = false }) {
+                                                      Icon(Icons.Filled.ArrowBack, contentDescription = "Back")
+                                                  }
+                                              },
+                                              colors = TopAppBarDefaults.topAppBarColors(
+                                                  containerColor = Color(0xFF0A0A0A),
+                                                  titleContentColor = Color(0xFFF4F4F4)
+                                              )
+                                          )
+                                      },
+                                      containerColor = Color(0xFF0A0A0A)
+                                  ) { padding ->
+                                      CandleChartScreen(
+                                          modifier = Modifier.padding(padding)
+                                      )
+                                  }
+                              } else {
+                                  QuickFireApp(
+                                      onShowChart = { showChart = true }
+                                  )
+                              }
+                          }
+                      }
+                  }
+              }
+          }
+          EOF
+
+      # ============================================
+      # FIX 4: Correct QuickFireScreen.kt
+      # ============================================
       - name: Fix QuickFireScreen.kt
         run: |
           cat > app/src/main/java/com/enalisis/quickfire/ui/QuickFireScreen.kt << 'EOF'
@@ -532,149 +627,106 @@ jobs:
           }
           EOF
 
-      # FIX: MainActivity with Chart navigation
-      - name: Fix MainActivity.kt
+      # ============================================
+      # FIX 5: Correct BackendRepository.kt
+      # ============================================
+      - name: Fix BackendRepository.kt
         run: |
-          cat > app/src/main/java/com/enalisis/quickfire/MainActivity.kt << 'EOF'
-          package com.enalisis.quickfire
+          cat > app/src/main/java/com/enalisis/quickfire/network/BackendRepository.kt << 'EOF'
+          package com.enalisis.quickfire.network
 
-          import android.os.Bundle
-          import androidx.activity.ComponentActivity
-          import androidx.activity.compose.setContent
-          import androidx.compose.foundation.layout.fillMaxSize
-          import androidx.compose.foundation.layout.padding
-          import androidx.compose.material.icons.Icons
-          import androidx.compose.material.icons.filled.ArrowBack
-          import androidx.compose.material3.*
-          import androidx.compose.runtime.*
-          import androidx.compose.ui.Modifier
-          import androidx.compose.ui.graphics.Color
-          import androidx.compose.ui.unit.dp
-          import com.enalisis.quickfire.ui.CandleChartScreen
-          import com.enalisis.quickfire.ui.QuickFireApp
-          import com.enalisis.quickfire.ui.theme.QuickFireTheme
+          import kotlinx.serialization.json.Json
+          import kotlinx.serialization.decodeFromString
+          import kotlinx.serialization.encodeToString
+          import okhttp3.MediaType.Companion.toMediaType
+          import okhttp3.OkHttpClient
+          import okhttp3.Request
+          import okhttp3.RequestBody.Companion.toRequestBody
+          import java.util.concurrent.TimeUnit
 
-          class MainActivity : ComponentActivity() {
-              override fun onCreate(savedInstanceState: Bundle?) {
-                  super.onCreate(savedInstanceState)
-                  setContent {
-                      QuickFireTheme {
-                          Surface(
-                              modifier = Modifier.fillMaxSize(),
-                              color = MaterialTheme.colorScheme.background
-                          ) {
-                              var showChart by remember { mutableStateOf(false) }
-                              
-                              if (showChart) {
-                                  Scaffold(
-                                      topBar = {
-                                          TopAppBar(
-                                              title = { Text("Candle Chart") },
-                                              navigationIcon = {
-                                                  IconButton(onClick = { showChart = false }) {
-                                                      Icon(Icons.Filled.ArrowBack, contentDescription = "Back")
-                                                  }
-                                              },
-                                              colors = TopAppBarDefaults.topAppBarColors(
-                                                  containerColor = Color(0xFF0A0A0A),
-                                                  titleContentColor = Color(0xFFF4F4F4)
-                                              )
-                                          )
-                                      },
-                                      containerColor = Color(0xFF0A0A0A)
-                                  ) { padding ->
-                                      CandleChartScreen(
-                                          modifier = Modifier.padding(padding)
-                                      )
-                                  }
-                              } else {
-                                  QuickFireApp(
-                                      onShowChart = { showChart = true }
-                                  )
-                              }
-                          }
-                      }
+          class BackendRepository(private var baseUrl: String) {
+
+              private val json = Json {
+                  ignoreUnknownKeys = true
+                  explicitNulls = false
+                  coerceInputValues = true
+              }
+
+              private val client = OkHttpClient.Builder()
+                  .connectTimeout(4, TimeUnit.SECONDS)
+                  .readTimeout(8, TimeUnit.SECONDS)
+                  .writeTimeout(8, TimeUnit.SECONDS)
+                  .build()
+
+              suspend fun getHealth(): HealthResponse {
+                  val request = Request.Builder()
+                      .url("${baseUrl.trimEnd('/')}/api/health")
+                      .get()
+                      .build()
+                  client.newCall(request).execute().use { response ->
+                      val body = response.body?.string() ?: return HealthResponse()
+                      return json.decodeFromString(body)
                   }
               }
+
+              suspend fun getSettings(): QuickSettings {
+                  val request = Request.Builder()
+                      .url("${baseUrl.trimEnd('/')}/api/quick/settings")
+                      .get()
+                      .build()
+                  client.newCall(request).execute().use { response ->
+                      val body = response.body?.string() ?: return QuickSettings()
+                      return json.decodeFromString(body)
+                  }
+              }
+
+              suspend fun saveSettings(settings: QuickSettings): QuickSettings {
+                  val body = json.encodeToString(settings).toRequestBody("application/json".toMediaType())
+                  val request = Request.Builder()
+                      .url("${baseUrl.trimEnd('/')}/api/quick/settings")
+                      .post(body)
+                      .build()
+                  client.newCall(request).execute().use { response ->
+                      val respBody = response.body?.string() ?: return QuickSettings()
+                      return json.decodeFromString(respBody)
+                  }
+              }
+
+              suspend fun fire(side: String, entryPrice: Double): FireResult {
+                  val requestBody = json.encodeToString(FireRequest(side, entryPrice))
+                      .toRequestBody("application/json".toMediaType())
+                  val request = Request.Builder()
+                      .url("${baseUrl.trimEnd('/')}/api/quick/fire")
+                      .post(requestBody)
+                      .build()
+                  client.newCall(request).execute().use { response ->
+                      val respBody = response.body?.string() ?: return FireResult()
+                      return json.decodeFromString(respBody)
+                  }
+              }
+
+              suspend fun getActivity(): List<ActivityEntry> {
+                  val request = Request.Builder()
+                      .url("${baseUrl.trimEnd('/')}/api/activity")
+                      .get()
+                      .build()
+                  client.newCall(request).execute().use { response ->
+                      val body = response.body?.string() ?: return emptyList()
+                      return json.decodeFromString(body)
+                  }
+              }
+
+              fun updateBaseUrl(url: String) {
+                  baseUrl = url
+              }
+
+              fun currentBaseUrl(): String = baseUrl
           }
           EOF
 
-      # FIX: build.gradle.kts without problematic dependencies
-      - name: Fix build.gradle.kts
-        run: |
-          cat > app/build.gradle.kts << 'EOF'
-          plugins {
-              id("com.android.application")
-              id("org.jetbrains.kotlin.android")
-              id("org.jetbrains.kotlin.plugin.serialization")
-          }
-
-          android {
-              namespace = "com.enalisis.quickfire"
-              compileSdk = 34
-
-              defaultConfig {
-                  applicationId = "com.enalisis.quickfire"
-                  minSdk = 26
-                  targetSdk = 34
-                  versionCode = 1
-                  versionName = "1.0"
-              }
-
-              buildTypes {
-                  release {
-                      isMinifyEnabled = false
-                      proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-                  }
-                  debug {
-                      isMinifyEnabled = false
-                  }
-              }
-
-              compileOptions {
-                  sourceCompatibility = JavaVersion.VERSION_17
-                  targetCompatibility = JavaVersion.VERSION_17
-              }
-              kotlinOptions {
-                  jvmTarget = "17"
-              }
-
-              buildFeatures {
-                  compose = true
-              }
-              composeOptions {
-                  kotlinCompilerExtensionVersion = "1.5.14"
-              }
-
-              packaging {
-                  resources {
-                      excludes += "/META-INF/{AL2.0,LGPL2.1}"
-                  }
-              }
-          }
-
-          dependencies {
-              implementation("androidx.core:core-ktx:1.13.1")
-              implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.4")
-              implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.4")
-              implementation("androidx.activity:activity-compose:1.9.1")
-
-              implementation(platform("androidx.compose:compose-bom:2024.06.00"))
-              implementation("androidx.compose.ui:ui")
-              implementation("androidx.compose.ui:ui-graphics")
-              implementation("androidx.compose.ui:ui-tooling-preview")
-              implementation("androidx.compose.material3:material3")
-              implementation("androidx.compose.material:material-icons-extended")
-
-              implementation("com.squareup.okhttp3:okhttp:4.12.0")
-              implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.6.0")
-              implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
-
-              debugImplementation("androidx.compose.ui:ui-tooling")
-          }
-          EOF
-
-      # FIX: Create DeltaWebSocket.kt
+      # ============================================
+      # FIX 6: Create DeltaWebSocket.kt
+      # ============================================
       - name: Create DeltaWebSocket.kt
         run: |
           mkdir -p app/src/main/java/com/enalisis/quickfire/network
@@ -777,7 +829,9 @@ jobs:
           }
           EOF
 
-      # FIX: Create CandleChartScreen.kt
+      # ============================================
+      # FIX 7: Create CandleChartScreen.kt (Type fixed)
+      # ============================================
       - name: Create CandleChartScreen.kt
         run: |
           mkdir -p app/src/main/java/com/enalisis/quickfire/ui
@@ -811,6 +865,7 @@ jobs:
               val volume: Double
           )
 
+          @OptIn(ExperimentalMaterial3Api::class)
           @Composable
           fun CandleChartScreen(
               modifier: Modifier = Modifier,
@@ -920,10 +975,10 @@ jobs:
                   visibleCandles.forEachIndexed { index, candle ->
                       val x = index * candleSpacing + candleSpacing / 2
                       
-                      val openY = paddingTop + ((maxPrice - candle.open) / priceRange) * chartHeightAvailable
-                      val closeY = paddingTop + ((maxPrice - candle.close) / priceRange) * chartHeightAvailable
-                      val highY = paddingTop + ((maxPrice - candle.high) / priceRange) * chartHeightAvailable
-                      val lowY = paddingTop + ((maxPrice - candle.low) / priceRange) * chartHeightAvailable
+                      val openY = paddingTop + ((maxPrice - candle.open) / priceRange * chartHeightAvailable).toFloat()
+                      val closeY = paddingTop + ((maxPrice - candle.close) / priceRange * chartHeightAvailable).toFloat()
+                      val highY = paddingTop + ((maxPrice - candle.high) / priceRange * chartHeightAvailable).toFloat()
+                      val lowY = paddingTop + ((maxPrice - candle.low) / priceRange * chartHeightAvailable).toFloat()
                       
                       val isGreen = candle.close > candle.open
                       val candleColor = if (isGreen) Color(0xFF22B357) else Color(0xFFEF4452)
@@ -958,7 +1013,9 @@ jobs:
           }
           EOF
 
-      # FIX: Create CandleChartViewModel.kt
+      # ============================================
+      # FIX 8: Create CandleChartViewModel.kt
+      # ============================================
       - name: Create CandleChartViewModel.kt
         run: |
           mkdir -p app/src/main/java/com/enalisis/quickfire/ui
@@ -1027,7 +1084,9 @@ jobs:
           }
           EOF
 
+      # ============================================
       # BUILD APK
+      # ============================================
       - name: Build debug APK
         run: ./gradlew assembleDebug --no-daemon
 
