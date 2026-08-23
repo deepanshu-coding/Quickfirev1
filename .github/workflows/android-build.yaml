@@ -32,7 +32,7 @@ jobs:
         run: chmod +x gradlew
 
       # ============================================
-      # FIX 0: Delete duplicate files
+      # FIX 1: Delete duplicate files
       # ============================================
       - name: Delete duplicate files
         run: |
@@ -42,37 +42,330 @@ jobs:
           rm -f "app/src/main/java/com/enalisis/quickfire/ui/CandleChartViewModel.kt.bak" || true
 
       # ============================================
-      # FIX 1: Correct ApiService.kt (Retrofit restored)
+      # FIX 2: Correct DeltaWebSocket.kt (REST API)
       # ============================================
-      - name: Fix ApiService.kt
+      - name: Fix DeltaWebSocket.kt
         run: |
-          cat > app/src/main/java/com/enalisis/quickfire/network/ApiService.kt << 'EOF'
+          cat > app/src/main/java/com/enalisis/quickfire/network/DeltaWebSocket.kt << 'EOF'
           package com.enalisis.quickfire.network
 
-          import retrofit2.http.Body
-          import retrofit2.http.GET
-          import retrofit2.http.POST
+          import kotlinx.coroutines.flow.MutableStateFlow
+          import kotlinx.coroutines.flow.StateFlow
+          import kotlinx.coroutines.flow.asStateFlow
+          import okhttp3.OkHttpClient
+          import okhttp3.Request
+          import org.json.JSONObject
+          import java.util.concurrent.TimeUnit
 
-          interface ApiService {
-              @GET("api/health")
-              suspend fun getHealth(): HealthResponse
+          class DeltaWebSocket {
+              private val client = OkHttpClient.Builder()
+                  .connectTimeout(10, TimeUnit.SECONDS)
+                  .readTimeout(30, TimeUnit.SECONDS)
+                  .build()
 
-              @GET("api/quick/settings")
-              suspend fun getSettings(): QuickSettings
+              private val _candleData = MutableStateFlow<List<CandleData>>(emptyList())
+              val candleData: StateFlow<List<CandleData>> = _candleData.asStateFlow()
 
-              @POST("api/quick/settings")
-              suspend fun saveSettings(@Body settings: QuickSettings): QuickSettings
+              data class CandleData(
+                  val timestamp: Long,
+                  val open: Double,
+                  val high: Double,
+                  val low: Double,
+                  val close: Double,
+                  val volume: Double
+              )
 
-              @POST("api/quick/fire")
-              suspend fun fire(@Body request: FireRequest): FireResult
+              fun fetchCandles(symbol: String = "BTCUSD", resolution: String = "5m") {
+                  Thread {
+                      try {
+                          val url = "https://api.delta.exchange/v2/history/candles?resolution=${resolution}&symbol=${symbol}"
+                          val request = Request.Builder()
+                              .url(url)
+                              .get()
+                              .build()
 
-              @GET("api/activity")
-              suspend fun getActivity(): List<ActivityEntry>
+                          client.newCall(request).execute().use { response ->
+                              val body = response.body?.string() ?: return@use
+                              val json = JSONObject(body)
+                              val result = json.getJSONArray("result")
+                              
+                              val candles = mutableListOf<CandleData>()
+                              for (i in 0 until result.length()) {
+                                  val item = result.getJSONObject(i)
+                                  candles.add(
+                                      CandleData(
+                                          timestamp = item.getLong("time"),
+                                          open = item.getDouble("open"),
+                                          high = item.getDouble("high"),
+                                          low = item.getDouble("low"),
+                                          close = item.getDouble("close"),
+                                          volume = item.getDouble("volume")
+                                      )
+                                  )
+                              }
+                              
+                              _candleData.value = candles
+                          }
+                      } catch (e: Exception) {
+                          e.printStackTrace()
+                      }
+                  }.start()
+              }
+
+              fun disconnect() {
+                  // No WebSocket connection to close
+              }
           }
           EOF
 
       # ============================================
-      # FIX 2: Correct build.gradle.kts (Retrofit restored)
+      # FIX 3: Correct CandleChartViewModel.kt (REST API)
+      # ============================================
+      - name: Fix CandleChartViewModel.kt
+        run: |
+          cat > app/src/main/java/com/enalisis/quickfire/ui/CandleChartViewModel.kt << 'EOF'
+          package com.enalisis.quickfire.ui
+
+          import androidx.lifecycle.ViewModel
+          import androidx.lifecycle.viewModelScope
+          import com.enalisis.quickfire.network.DeltaWebSocket
+          import kotlinx.coroutines.flow.*
+          import kotlinx.coroutines.launch
+          import android.util.Log
+
+          class CandleChartViewModel : ViewModel() {
+              
+              private val webSocket = DeltaWebSocket()
+              
+              private val _candles = MutableStateFlow<List<Candle>>(emptyList())
+              val candles: StateFlow<List<Candle>> = _candles.asStateFlow()
+              
+              private val _selectedTimeframe = MutableStateFlow("5m")
+              val selectedTimeframe: StateFlow<String> = _selectedTimeframe.asStateFlow()
+              
+              init {
+                  fetchCandles()
+              }
+              
+              private fun fetchCandles() {
+                  viewModelScope.launch {
+                      Log.d("CandleChartViewModel", "Fetching candles for ${_selectedTimeframe.value}...")
+                      webSocket.fetchCandles("BTCUSD", _selectedTimeframe.value)
+                      
+                      webSocket.candleData.collect { candleDataList ->
+                          val candles = candleDataList.map { data ->
+                              Candle(
+                                  timestamp = data.timestamp,
+                                  open = data.open,
+                                  high = data.high,
+                                  low = data.low,
+                                  close = data.close,
+                                  volume = data.volume
+                              )
+                          }
+                          _candles.value = candles
+                          Log.d("CandleChartViewModel", "Received ${candles.size} candles")
+                      }
+                  }
+              }
+              
+              fun setTimeframe(timeframe: String) {
+                  _selectedTimeframe.value = timeframe
+                  fetchCandles()
+              }
+              
+              override fun onCleared() {
+                  super.onCleared()
+                  webSocket.disconnect()
+              }
+          }
+          EOF
+
+      # ============================================
+      # FIX 4: Correct CandleChartScreen.kt
+      # ============================================
+      - name: Fix CandleChartScreen.kt
+        run: |
+          cat > app/src/main/java/com/enalisis/quickfire/ui/CandleChartScreen.kt << 'EOF'
+          package com.enalisis.quickfire.ui
+
+          import androidx.compose.foundation.Canvas
+          import androidx.compose.foundation.gestures.detectTransformGestures
+          import androidx.compose.foundation.layout.*
+          import androidx.compose.foundation.background
+          import androidx.compose.material3.*
+          import androidx.compose.runtime.*
+          import androidx.compose.ui.Alignment
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.geometry.Offset
+          import androidx.compose.ui.graphics.Color
+          import androidx.compose.ui.input.pointer.pointerInput
+          import androidx.compose.ui.unit.dp
+          import androidx.compose.ui.unit.sp
+          import androidx.lifecycle.viewmodel.compose.viewModel
+          import kotlin.math.abs
+          import kotlin.math.min
+          import kotlin.math.max
+
+          data class Candle(
+              val timestamp: Long,
+              val open: Double,
+              val high: Double,
+              val low: Double,
+              val close: Double,
+              val volume: Double
+          )
+
+          @OptIn(ExperimentalMaterial3Api::class)
+          @Composable
+          fun CandleChartScreen(
+              modifier: Modifier = Modifier,
+              viewModel: CandleChartViewModel = viewModel()
+          ) {
+              val candles by viewModel.candles.collectAsState()
+              val selectedTimeframe by viewModel.selectedTimeframe.collectAsState()
+              
+              var zoom by remember { mutableFloatStateOf(1f) }
+              var panOffset by remember { mutableFloatStateOf(0f) }
+              
+              Column(
+                  modifier = modifier
+                      .fillMaxSize()
+                      .background(Color(0xFF0A0A0A))
+                      .padding(16.dp)
+              ) {
+                  Row(
+                      modifier = Modifier.fillMaxWidth(),
+                      horizontalArrangement = Arrangement.SpaceEvenly
+                  ) {
+                      listOf("1m", "5m", "15m", "30m", "45m").forEach { tf ->
+                          Button(
+                              onClick = { viewModel.setTimeframe(tf) },
+                              colors = ButtonDefaults.buttonColors(
+                                  containerColor = if (selectedTimeframe == tf) 
+                                      Color(0xFF0F62FE) else Color(0xFF1C1C1C)
+                              ),
+                              modifier = Modifier.height(36.dp)
+                          ) {
+                              Text(tf, color = Color.White, fontSize = 12.sp)
+                          }
+                      }
+                  }
+                  
+                  Spacer(Modifier.height(16.dp))
+                  
+                  Box(
+                      modifier = Modifier
+                          .fillMaxWidth()
+                          .weight(1f)
+                          .background(Color(0xFF141414))
+                          .pointerInput(Unit) {
+                              detectTransformGestures { _, pan, gestureZoom, _ ->
+                                  zoom = (zoom * gestureZoom).coerceIn(0.5f, 5f)
+                                  panOffset += pan.x
+                              }
+                          }
+                  ) {
+                      CandlestickChart(
+                          candles = candles,
+                          zoom = zoom,
+                          panOffset = panOffset
+                      )
+                  }
+                  
+                  Spacer(Modifier.height(16.dp))
+                  
+                  if (candles.isNotEmpty()) {
+                      val currentCandle = candles.last()
+                      Text(
+                          "Current Price: $%.2f".format(currentCandle.close),
+                          color = if (currentCandle.close > currentCandle.open) 
+                              Color(0xFF22B357) else Color(0xFFEF4452),
+                          style = MaterialTheme.typography.headlineMedium,
+                          modifier = Modifier.align(Alignment.CenterHorizontally)
+                      )
+                  }
+              }
+          }
+
+          @Composable
+          fun CandlestickChart(
+              candles: List<Candle>,
+              zoom: Float,
+              panOffset: Float
+          ) {
+              Canvas(modifier = Modifier.fillMaxSize()) {
+                  if (candles.isEmpty()) return@Canvas
+                  
+                  val chartWidth = size.width
+                  val chartHeight = size.height
+                  
+                  val visibleCount = (candles.size / zoom).toInt().coerceAtLeast(10)
+                  val startIndex = (candles.size - visibleCount + panOffset.toInt()).coerceIn(0, max(0, candles.size - visibleCount))
+                  val visibleCandles = candles.subList(
+                      startIndex,
+                      min(candles.size, startIndex + visibleCount)
+                  )
+                  
+                  var minPrice = Double.MAX_VALUE
+                  var maxPrice = Double.MIN_VALUE
+                  visibleCandles.forEach { candle ->
+                      minPrice = min(minPrice, candle.low)
+                      maxPrice = max(maxPrice, candle.high)
+                  }
+                  val priceRange = maxPrice - minPrice
+                  if (priceRange == 0.0) return@Canvas
+                  
+                  val paddingTop = 20f
+                  val paddingBottom = 40f
+                  val chartHeightAvailable = chartHeight - paddingTop - paddingBottom
+                  
+                  val candleWidth = (chartWidth / visibleCandles.size) * 0.7f
+                  val candleSpacing = candleWidth * 1.3f
+                  
+                  visibleCandles.forEachIndexed { index, candle ->
+                      val x = index * candleSpacing + candleSpacing / 2
+                      
+                      val openY = paddingTop + ((maxPrice - candle.open) / priceRange * chartHeightAvailable).toFloat()
+                      val closeY = paddingTop + ((maxPrice - candle.close) / priceRange * chartHeightAvailable).toFloat()
+                      val highY = paddingTop + ((maxPrice - candle.high) / priceRange * chartHeightAvailable).toFloat()
+                      val lowY = paddingTop + ((maxPrice - candle.low) / priceRange * chartHeightAvailable).toFloat()
+                      
+                      val isGreen = candle.close > candle.open
+                      val candleColor = if (isGreen) Color(0xFF22B357) else Color(0xFFEF4452)
+                      
+                      drawRect(
+                          color = candleColor,
+                          topLeft = Offset(x - candleWidth / 2, min(openY, closeY)),
+                          size = androidx.compose.ui.geometry.Size(
+                              width = candleWidth,
+                              height = abs(openY - closeY).coerceAtLeast(1f)
+                          )
+                      )
+                      
+                      drawLine(
+                          color = candleColor,
+                          start = Offset(x, highY),
+                          end = Offset(x, lowY),
+                          strokeWidth = 2f
+                      )
+                  }
+                  
+                  for (i in 0..5) {
+                      val y = paddingTop + (i * chartHeightAvailable / 5)
+                      drawLine(
+                          color = Color(0xFF2A2A2A),
+                          start = Offset(0f, y),
+                          end = Offset(chartWidth, y),
+                          strokeWidth = 1f
+                      )
+                  }
+              }
+          }
+          EOF
+
+      # ============================================
+      # FIX 5: Correct build.gradle.kts
       # ============================================
       - name: Fix build.gradle.kts
         run: |
@@ -150,7 +443,7 @@ jobs:
           EOF
 
       # ============================================
-      # FIX 3: Correct MainActivity.kt (with @OptIn)
+      # FIX 6: Correct MainActivity.kt
       # ============================================
       - name: Fix MainActivity.kt
         run: |
@@ -220,7 +513,7 @@ jobs:
           EOF
 
       # ============================================
-      # FIX 4: Correct QuickFireScreen.kt
+      # FIX 7: Correct QuickFireScreen.kt
       # ============================================
       - name: Fix QuickFireScreen.kt
         run: |
@@ -624,474 +917,6 @@ jobs:
 
           private fun formatNum(v: Double): String {
               return if (v == v.roundToInt().toDouble()) v.roundToInt().toString() else String.format("%.2f", v)
-          }
-          EOF
-
-      # ============================================
-      # FIX 5: Correct BackendRepository.kt
-      # ============================================
-      - name: Fix BackendRepository.kt
-        run: |
-          cat > app/src/main/java/com/enalisis/quickfire/network/BackendRepository.kt << 'EOF'
-          package com.enalisis.quickfire.network
-
-          import kotlinx.serialization.json.Json
-          import kotlinx.serialization.decodeFromString
-          import kotlinx.serialization.encodeToString
-          import okhttp3.MediaType.Companion.toMediaType
-          import okhttp3.OkHttpClient
-          import okhttp3.Request
-          import okhttp3.RequestBody.Companion.toRequestBody
-          import java.util.concurrent.TimeUnit
-
-          class BackendRepository(private var baseUrl: String) {
-
-              private val json = Json {
-                  ignoreUnknownKeys = true
-                  explicitNulls = false
-                  coerceInputValues = true
-              }
-
-              private val client = OkHttpClient.Builder()
-                  .connectTimeout(4, TimeUnit.SECONDS)
-                  .readTimeout(8, TimeUnit.SECONDS)
-                  .writeTimeout(8, TimeUnit.SECONDS)
-                  .build()
-
-              suspend fun getHealth(): HealthResponse {
-                  val request = Request.Builder()
-                      .url("${baseUrl.trimEnd('/')}/api/health")
-                      .get()
-                      .build()
-                  client.newCall(request).execute().use { response ->
-                      val body = response.body?.string() ?: return HealthResponse()
-                      return json.decodeFromString(body)
-                  }
-              }
-
-              suspend fun getSettings(): QuickSettings {
-                  val request = Request.Builder()
-                      .url("${baseUrl.trimEnd('/')}/api/quick/settings")
-                      .get()
-                      .build()
-                  client.newCall(request).execute().use { response ->
-                      val body = response.body?.string() ?: return QuickSettings()
-                      return json.decodeFromString(body)
-                  }
-              }
-
-              suspend fun saveSettings(settings: QuickSettings): QuickSettings {
-                  val body = json.encodeToString(settings).toRequestBody("application/json".toMediaType())
-                  val request = Request.Builder()
-                      .url("${baseUrl.trimEnd('/')}/api/quick/settings")
-                      .post(body)
-                      .build()
-                  client.newCall(request).execute().use { response ->
-                      val respBody = response.body?.string() ?: return QuickSettings()
-                      return json.decodeFromString(respBody)
-                  }
-              }
-
-              suspend fun fire(side: String, entryPrice: Double): FireResult {
-                  val requestBody = json.encodeToString(FireRequest(side, entryPrice))
-                      .toRequestBody("application/json".toMediaType())
-                  val request = Request.Builder()
-                      .url("${baseUrl.trimEnd('/')}/api/quick/fire")
-                      .post(requestBody)
-                      .build()
-                  client.newCall(request).execute().use { response ->
-                      val respBody = response.body?.string() ?: return FireResult()
-                      return json.decodeFromString(respBody)
-                  }
-              }
-
-              suspend fun getActivity(): List<ActivityEntry> {
-                  val request = Request.Builder()
-                      .url("${baseUrl.trimEnd('/')}/api/activity")
-                      .get()
-                      .build()
-                  client.newCall(request).execute().use { response ->
-                      val body = response.body?.string() ?: return emptyList()
-                      return json.decodeFromString(body)
-                  }
-              }
-
-              fun updateBaseUrl(url: String) {
-                  baseUrl = url
-              }
-
-              fun currentBaseUrl(): String = baseUrl
-          }
-          EOF
-
-      # ============================================
-      # FIX 6: Create DeltaWebSocket.kt (FIXED VERSION)
-      # ============================================
-      - name: Create DeltaWebSocket.kt
-        run: |
-          mkdir -p app/src/main/java/com/enalisis/quickfire/network
-          cat > app/src/main/java/com/enalisis/quickfire/network/DeltaWebSocket.kt << 'EOF'
-          package com.enalisis.quickfire.network
-
-          import kotlinx.coroutines.flow.MutableSharedFlow
-          import kotlinx.coroutines.flow.SharedFlow
-          import kotlinx.coroutines.flow.asSharedFlow
-          import okhttp3.*
-          import okhttp3.WebSocket
-          import okhttp3.WebSocketListener
-          import org.json.JSONArray
-          import org.json.JSONObject
-          import java.util.concurrent.TimeUnit
-          import android.util.Log
-
-          class DeltaWebSocket(
-              private val client: OkHttpClient = OkHttpClient.Builder()
-                  .connectTimeout(10, TimeUnit.SECONDS)
-                  .readTimeout(0, TimeUnit.MILLISECONDS)
-                  .build()
-          ) {
-              private var webSocket: WebSocket? = null
-              private val _candleData = MutableSharedFlow<CandleData>(extraBufferCapacity = 100)
-              val candleData: SharedFlow<CandleData> = _candleData.asSharedFlow()
-
-              data class CandleData(
-                  val symbol: String,
-                  val resolution: String,
-                  val timestamp: Long,
-                  val open: Double,
-                  val high: Double,
-                  val low: Double,
-                  val close: Double,
-                  val volume: Double
-              )
-
-              fun connect(symbol: String = "BTCUSD", resolution: String = "5m") {
-                  // CORRECT URL
-                  val request = Request.Builder()
-                      .url("wss://production-esocket.delta.exchange")
-                      .build()
-
-                  webSocket = client.newWebSocket(request, object : WebSocketListener() {
-                      override fun onOpen(webSocket: WebSocket, response: Response) {
-                          super.onOpen(webSocket, response)
-                          Log.d("DeltaWebSocket", "Connected!")
-                          subscribeToCandles(symbol, resolution)
-                      }
-
-                      override fun onMessage(webSocket: WebSocket, text: String) {
-                          super.onMessage(webSocket, text)
-                          Log.d("DeltaWebSocket", "Received: $text")
-                          parseCandleMessage(text)
-                      }
-
-                      override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                          super.onFailure(webSocket, t, response)
-                          Log.e("DeltaWebSocket", "Error: ${t.message}")
-                      }
-                  })
-              }
-
-              private fun subscribeToCandles(symbol: String, resolution: String) {
-                  // CORRECT FORMAT with payload
-                  val subscribeMessage = JSONObject().apply {
-                      put("type", "subscribe")
-                      put("payload", JSONObject().apply {
-                          put("channels", JSONArray().put(
-                              JSONObject().apply {
-                                  put("name", "v2/candles")
-                                  put("symbols", JSONArray().put(symbol))
-                                  put("resolution", resolution)
-                              }
-                          ))
-                      })
-                  }
-                  webSocket?.send(subscribeMessage.toString())
-              }
-
-              private fun parseCandleMessage(text: String) {
-                  try {
-                      val json = JSONObject(text)
-                      if (json.optString("type") == "v2/candles") {
-                          val data = json.getJSONObject("data")
-                          val candle = CandleData(
-                              symbol = data.optString("symbol"),
-                              resolution = data.optString("resolution"),
-                              timestamp = data.optLong("timestamp"),
-                              open = data.optDouble("open"),
-                              high = data.optDouble("high"),
-                              low = data.optDouble("low"),
-                              close = data.optDouble("close"),
-                              volume = data.optDouble("volume")
-                          )
-                          _candleData.tryEmit(candle)
-                      }
-                  } catch (e: Exception) {
-                      Log.e("DeltaWebSocket", "Parse error: ${e.message}")
-                  }
-              }
-
-              fun disconnect() {
-                  webSocket?.close(1000, "Client disconnect")
-                  webSocket = null
-              }
-          }
-          EOF
-
-      # ============================================
-      # FIX 7: Create CandleChartScreen.kt (Type fixed)
-      # ============================================
-      - name: Create CandleChartScreen.kt
-        run: |
-          mkdir -p app/src/main/java/com/enalisis/quickfire/ui
-          cat > app/src/main/java/com/enalisis/quickfire/ui/CandleChartScreen.kt << 'EOF'
-          package com.enalisis.quickfire.ui
-
-          import androidx.compose.foundation.Canvas
-          import androidx.compose.foundation.gestures.detectTransformGestures
-          import androidx.compose.foundation.layout.*
-          import androidx.compose.foundation.background
-          import androidx.compose.material3.*
-          import androidx.compose.runtime.*
-          import androidx.compose.ui.Alignment
-          import androidx.compose.ui.Modifier
-          import androidx.compose.ui.geometry.Offset
-          import androidx.compose.ui.graphics.Color
-          import androidx.compose.ui.input.pointer.pointerInput
-          import androidx.compose.ui.unit.dp
-          import androidx.compose.ui.unit.sp
-          import androidx.lifecycle.viewmodel.compose.viewModel
-          import kotlin.math.abs
-          import kotlin.math.min
-          import kotlin.math.max
-
-          data class Candle(
-              val timestamp: Long,
-              val open: Double,
-              val high: Double,
-              val low: Double,
-              val close: Double,
-              val volume: Double
-          )
-
-          @OptIn(ExperimentalMaterial3Api::class)
-          @Composable
-          fun CandleChartScreen(
-              modifier: Modifier = Modifier,
-              viewModel: CandleChartViewModel = viewModel()
-          ) {
-              val candles by viewModel.candles.collectAsState()
-              val selectedTimeframe by viewModel.selectedTimeframe.collectAsState()
-              
-              var zoom by remember { mutableFloatStateOf(1f) }
-              var panOffset by remember { mutableFloatStateOf(0f) }
-              
-              Column(
-                  modifier = modifier
-                      .fillMaxSize()
-                      .background(Color(0xFF0A0A0A))
-                      .padding(16.dp)
-              ) {
-                  Row(
-                      modifier = Modifier.fillMaxWidth(),
-                      horizontalArrangement = Arrangement.SpaceEvenly
-                  ) {
-                      listOf("1m", "5m", "15m", "30m", "45m").forEach { tf ->
-                          Button(
-                              onClick = { viewModel.setTimeframe(tf) },
-                              colors = ButtonDefaults.buttonColors(
-                                  containerColor = if (selectedTimeframe == tf) 
-                                      Color(0xFF0F62FE) else Color(0xFF1C1C1C)
-                              ),
-                              modifier = Modifier.height(36.dp)
-                          ) {
-                              Text(tf, color = Color.White, fontSize = 12.sp)
-                          }
-                      }
-                  }
-                  
-                  Spacer(Modifier.height(16.dp))
-                  
-                  Box(
-                      modifier = Modifier
-                          .fillMaxWidth()
-                          .weight(1f)
-                          .background(Color(0xFF141414))
-                          .pointerInput(Unit) {
-                              detectTransformGestures { _, pan, gestureZoom, _ ->
-                                  zoom = (zoom * gestureZoom).coerceIn(0.5f, 5f)
-                                  panOffset += pan.x
-                              }
-                          }
-                  ) {
-                      CandlestickChart(
-                          candles = candles,
-                          zoom = zoom,
-                          panOffset = panOffset
-                      )
-                  }
-                  
-                  Spacer(Modifier.height(16.dp))
-                  
-                  if (candles.isNotEmpty()) {
-                      val currentCandle = candles.last()
-                      Text(
-                          "Current Price: $%.2f".format(currentCandle.close),
-                          color = if (currentCandle.close > currentCandle.open) 
-                              Color(0xFF22B357) else Color(0xFFEF4452),
-                          style = MaterialTheme.typography.headlineMedium,
-                          modifier = Modifier.align(Alignment.CenterHorizontally)
-                      )
-                  }
-              }
-          }
-
-          @Composable
-          fun CandlestickChart(
-              candles: List<Candle>,
-              zoom: Float,
-              panOffset: Float
-          ) {
-              Canvas(modifier = Modifier.fillMaxSize()) {
-                  if (candles.isEmpty()) return@Canvas
-                  
-                  val chartWidth = size.width
-                  val chartHeight = size.height
-                  
-                  val visibleCount = (candles.size / zoom).toInt().coerceAtLeast(10)
-                  val startIndex = (candles.size - visibleCount + panOffset.toInt()).coerceIn(0, max(0, candles.size - visibleCount))
-                  val visibleCandles = candles.subList(
-                      startIndex,
-                      min(candles.size, startIndex + visibleCount)
-                  )
-                  
-                  var minPrice = Double.MAX_VALUE
-                  var maxPrice = Double.MIN_VALUE
-                  visibleCandles.forEach { candle ->
-                      minPrice = min(minPrice, candle.low)
-                      maxPrice = max(maxPrice, candle.high)
-                  }
-                  val priceRange = maxPrice - minPrice
-                  if (priceRange == 0.0) return@Canvas
-                  
-                  val paddingTop = 20f
-                  val paddingBottom = 40f
-                  val chartHeightAvailable = chartHeight - paddingTop - paddingBottom
-                  
-                  val candleWidth = (chartWidth / visibleCandles.size) * 0.7f
-                  val candleSpacing = candleWidth * 1.3f
-                  
-                  visibleCandles.forEachIndexed { index, candle ->
-                      val x = index * candleSpacing + candleSpacing / 2
-                      
-                      val openY = paddingTop + ((maxPrice - candle.open) / priceRange * chartHeightAvailable).toFloat()
-                      val closeY = paddingTop + ((maxPrice - candle.close) / priceRange * chartHeightAvailable).toFloat()
-                      val highY = paddingTop + ((maxPrice - candle.high) / priceRange * chartHeightAvailable).toFloat()
-                      val lowY = paddingTop + ((maxPrice - candle.low) / priceRange * chartHeightAvailable).toFloat()
-                      
-                      val isGreen = candle.close > candle.open
-                      val candleColor = if (isGreen) Color(0xFF22B357) else Color(0xFFEF4452)
-                      
-                      drawRect(
-                          color = candleColor,
-                          topLeft = Offset(x - candleWidth / 2, min(openY, closeY)),
-                          size = androidx.compose.ui.geometry.Size(
-                              width = candleWidth,
-                              height = abs(openY - closeY).coerceAtLeast(1f)
-                          )
-                      )
-                      
-                      drawLine(
-                          color = candleColor,
-                          start = Offset(x, highY),
-                          end = Offset(x, lowY),
-                          strokeWidth = 2f
-                      )
-                  }
-                  
-                  for (i in 0..5) {
-                      val y = paddingTop + (i * chartHeightAvailable / 5)
-                      drawLine(
-                          color = Color(0xFF2A2A2A),
-                          start = Offset(0f, y),
-                          end = Offset(chartWidth, y),
-                          strokeWidth = 1f
-                      )
-                  }
-              }
-          }
-          EOF
-
-      # ============================================
-      # FIX 8: Create CandleChartViewModel.kt (with Logging)
-      # ============================================
-      - name: Create CandleChartViewModel.kt
-        run: |
-          mkdir -p app/src/main/java/com/enalisis/quickfire/ui
-          cat > app/src/main/java/com/enalisis/quickfire/ui/CandleChartViewModel.kt << 'EOF'
-          package com.enalisis.quickfire.ui
-
-          import androidx.lifecycle.ViewModel
-          import androidx.lifecycle.viewModelScope
-          import com.enalisis.quickfire.network.DeltaWebSocket
-          import kotlinx.coroutines.Job
-          import kotlinx.coroutines.flow.*
-          import kotlinx.coroutines.launch
-          import android.util.Log
-
-          class CandleChartViewModel : ViewModel() {
-              
-              private val webSocket = DeltaWebSocket()
-              
-              private val _candles = MutableStateFlow<List<Candle>>(emptyList())
-              val candles: StateFlow<List<Candle>> = _candles.asStateFlow()
-              
-              private val _selectedTimeframe = MutableStateFlow("5m")
-              val selectedTimeframe: StateFlow<String> = _selectedTimeframe.asStateFlow()
-              
-              private var candleJob: Job? = null
-              
-              init {
-                  startWebSocket()
-              }
-              
-              private fun startWebSocket() {
-                  viewModelScope.launch {
-                      Log.d("CandleChartViewModel", "Connecting...")
-                      webSocket.connect("BTCUSD", _selectedTimeframe.value)
-                      
-                      webSocket.candleData.collect { candleData ->
-                          Log.d("CandleChartViewModel", "Candle: ${candleData.close}")
-                          val newCandle = Candle(
-                              timestamp = candleData.timestamp,
-                              open = candleData.open,
-                              high = candleData.high,
-                              low = candleData.low,
-                              close = candleData.close,
-                              volume = candleData.volume
-                          )
-                          
-                          _candles.update { currentCandles ->
-                              if (currentCandles.isNotEmpty() && 
-                                  currentCandles.last().timestamp == newCandle.timestamp) {
-                                  currentCandles.dropLast(1) + newCandle
-                              } else {
-                                  (currentCandles + newCandle).takeLast(200)
-                              }
-                          }
-                      }
-                  }
-              }
-              
-              fun setTimeframe(timeframe: String) {
-                  _selectedTimeframe.value = timeframe
-                  webSocket.disconnect()
-                  startWebSocket()
-              }
-              
-              override fun onCleared() {
-                  super.onCleared()
-                  webSocket.disconnect()
-              }
           }
           EOF
 
