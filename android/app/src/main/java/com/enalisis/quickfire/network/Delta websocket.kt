@@ -13,7 +13,7 @@ import java.util.concurrent.TimeUnit
 class DeltaWebSocket(
     private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(0, TimeUnit.MILLISECONDS)  // No timeout for WebSocket
+        .readTimeout(0, TimeUnit.MILLISECONDS)
         .build()
 ) {
     private var webSocket: WebSocket? = null
@@ -32,14 +32,14 @@ class DeltaWebSocket(
     )
 
     fun connect(symbol: String = "BTCUSD", resolution: String = "5m") {
+        // CRITICAL FIX: Correct URL is wss://production-esocket.delta.exchange
         val request = Request.Builder()
-            .url("wss://socket.delta.exchange")
+            .url("wss://production-esocket.delta.exchange")
             .build()
 
         webSocket = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 super.onOpen(webSocket, response)
-                // Subscribe to candle data channel
                 subscribeToCandles(symbol, resolution)
             }
 
@@ -50,21 +50,24 @@ class DeltaWebSocket(
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 super.onFailure(webSocket, t, response)
-                // Handle reconnection logic here
+                // Add reconnection logic here if needed
             }
         })
     }
 
     private fun subscribeToCandles(symbol: String, resolution: String) {
+        //  CRITICAL FIX: Correct message format with "payload"
         val subscribeMessage = JSONObject().apply {
             put("type", "subscribe")
-            put("channels", JSONArray().put(
-                JSONObject().apply {
-                    put("name", "v2/candles")
-                    put("symbols", JSONArray().put(symbol))
-                    put("resolution", resolution)
-                }
-            ))
+            put("payload", JSONObject().apply {
+                put("channels", JSONArray().put(
+                    JSONObject().apply {
+                        put("name", "v2/candles")
+                        put("symbols", JSONArray().put(symbol))
+                        put("resolution", resolution)
+                    }
+                ))
+            })
         }
         webSocket?.send(subscribeMessage.toString())
     }
@@ -72,7 +75,8 @@ class DeltaWebSocket(
     private fun parseCandleMessage(text: String) {
         try {
             val json = JSONObject(text)
-            if (json.optString("type") == "candle") {
+            //  CRITICAL FIX: Check for "type" == "v2/candles" not just "candle"
+            if (json.optString("type") == "v2/candles") {
                 val data = json.getJSONObject("data")
                 val candle = CandleData(
                     symbol = data.optString("symbol"),
