@@ -32,7 +32,7 @@ jobs:
         run: chmod +x gradlew
 
       # ============================================
-      # FIX 0: Delete duplicate file
+      # FIX 0: Delete duplicate files
       # ============================================
       - name: Delete duplicate files
         run: |
@@ -725,7 +725,7 @@ jobs:
           EOF
 
       # ============================================
-      # FIX 6: Create DeltaWebSocket.kt
+      # FIX 6: Create DeltaWebSocket.kt (FIXED VERSION)
       # ============================================
       - name: Create DeltaWebSocket.kt
         run: |
@@ -742,6 +742,7 @@ jobs:
           import org.json.JSONArray
           import org.json.JSONObject
           import java.util.concurrent.TimeUnit
+          import android.util.Log
 
           class DeltaWebSocket(
               private val client: OkHttpClient = OkHttpClient.Builder()
@@ -765,37 +766,44 @@ jobs:
               )
 
               fun connect(symbol: String = "BTCUSD", resolution: String = "5m") {
+                  // CORRECT URL
                   val request = Request.Builder()
-                      .url("wss://socket.delta.exchange")
+                      .url("wss://production-esocket.delta.exchange")
                       .build()
 
                   webSocket = client.newWebSocket(request, object : WebSocketListener() {
                       override fun onOpen(webSocket: WebSocket, response: Response) {
                           super.onOpen(webSocket, response)
+                          Log.d("DeltaWebSocket", "Connected!")
                           subscribeToCandles(symbol, resolution)
                       }
 
                       override fun onMessage(webSocket: WebSocket, text: String) {
                           super.onMessage(webSocket, text)
+                          Log.d("DeltaWebSocket", "Received: $text")
                           parseCandleMessage(text)
                       }
 
                       override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                           super.onFailure(webSocket, t, response)
+                          Log.e("DeltaWebSocket", "Error: ${t.message}")
                       }
                   })
               }
 
               private fun subscribeToCandles(symbol: String, resolution: String) {
+                  // CORRECT FORMAT with payload
                   val subscribeMessage = JSONObject().apply {
                       put("type", "subscribe")
-                      put("channels", JSONArray().put(
-                          JSONObject().apply {
-                              put("name", "v2/candles")
-                              put("symbols", JSONArray().put(symbol))
-                              put("resolution", resolution)
-                          }
-                      ))
+                      put("payload", JSONObject().apply {
+                          put("channels", JSONArray().put(
+                              JSONObject().apply {
+                                  put("name", "v2/candles")
+                                  put("symbols", JSONArray().put(symbol))
+                                  put("resolution", resolution)
+                              }
+                          ))
+                      })
                   }
                   webSocket?.send(subscribeMessage.toString())
               }
@@ -803,7 +811,7 @@ jobs:
               private fun parseCandleMessage(text: String) {
                   try {
                       val json = JSONObject(text)
-                      if (json.optString("type") == "candle") {
+                      if (json.optString("type") == "v2/candles") {
                           val data = json.getJSONObject("data")
                           val candle = CandleData(
                               symbol = data.optString("symbol"),
@@ -818,7 +826,7 @@ jobs:
                           _candleData.tryEmit(candle)
                       }
                   } catch (e: Exception) {
-                      // Parse error
+                      Log.e("DeltaWebSocket", "Parse error: ${e.message}")
                   }
               }
 
@@ -1014,7 +1022,7 @@ jobs:
           EOF
 
       # ============================================
-      # FIX 8: Create CandleChartViewModel.kt
+      # FIX 8: Create CandleChartViewModel.kt (with Logging)
       # ============================================
       - name: Create CandleChartViewModel.kt
         run: |
@@ -1028,6 +1036,7 @@ jobs:
           import kotlinx.coroutines.Job
           import kotlinx.coroutines.flow.*
           import kotlinx.coroutines.launch
+          import android.util.Log
 
           class CandleChartViewModel : ViewModel() {
               
@@ -1047,9 +1056,11 @@ jobs:
               
               private fun startWebSocket() {
                   viewModelScope.launch {
+                      Log.d("CandleChartViewModel", "Connecting...")
                       webSocket.connect("BTCUSD", _selectedTimeframe.value)
                       
                       webSocket.candleData.collect { candleData ->
+                          Log.d("CandleChartViewModel", "Candle: ${candleData.close}")
                           val newCandle = Candle(
                               timestamp = candleData.timestamp,
                               open = candleData.open,
