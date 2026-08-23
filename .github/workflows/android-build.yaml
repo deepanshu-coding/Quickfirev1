@@ -31,20 +31,19 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      # ============================================
-      # FIX 1: Correct BackendRepository.kt
-      # ============================================
+      # FIX: BackendRepository without any converter
       - name: Fix BackendRepository.kt
         run: |
           cat > app/src/main/java/com/enalisis/quickfire/network/BackendRepository.kt << 'EOF'
           package com.enalisis.quickfire.network
 
           import kotlinx.serialization.json.Json
+          import kotlinx.serialization.decodeFromString
+          import kotlinx.serialization.encodeToString
           import okhttp3.MediaType.Companion.toMediaType
           import okhttp3.OkHttpClient
-          import retrofit2.HttpException
-          import retrofit2.Retrofit
-          import retrofit2.converter.kotlinx.serialization.asConverterFactory
+          import okhttp3.Request
+          import okhttp3.RequestBody.Companion.toRequestBody
           import java.util.concurrent.TimeUnit
 
           class BackendRepository(private var baseUrl: String) {
@@ -55,60 +54,79 @@ jobs:
                   coerceInputValues = true
               }
 
-              private val okHttp = OkHttpClient.Builder()
+              private val client = OkHttpClient.Builder()
                   .connectTimeout(4, TimeUnit.SECONDS)
                   .readTimeout(8, TimeUnit.SECONDS)
                   .writeTimeout(8, TimeUnit.SECONDS)
                   .build()
 
-              private var retrofit: Retrofit = buildRetrofit(baseUrl)
-              private var api: ApiService = retrofit.create(ApiService::class.java)
-
-              private fun buildRetrofit(url: String): Retrofit {
-                  val normalized = if (url.endsWith("/")) url else "$url/"
-                  return Retrofit.Builder()
-                      .baseUrl(normalized)
-                      .client(okHttp)
-                      .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+              suspend fun getHealth(): HealthResponse {
+                  val request = Request.Builder()
+                      .url("${baseUrl.trimEnd('/')}/api/health")
+                      .get()
                       .build()
+                  client.newCall(request).execute().use { response ->
+                      val body = response.body?.string() ?: return HealthResponse()
+                      return json.decodeFromString(body)
+                  }
+              }
+
+              suspend fun getSettings(): QuickSettings {
+                  val request = Request.Builder()
+                      .url("${baseUrl.trimEnd('/')}/api/quick/settings")
+                      .get()
+                      .build()
+                  client.newCall(request).execute().use { response ->
+                      val body = response.body?.string() ?: return QuickSettings()
+                      return json.decodeFromString(body)
+                  }
+              }
+
+              suspend fun saveSettings(settings: QuickSettings): QuickSettings {
+                  val body = json.encodeToString(settings).toRequestBody("application/json".toMediaType())
+                  val request = Request.Builder()
+                      .url("${baseUrl.trimEnd('/')}/api/quick/settings")
+                      .post(body)
+                      .build()
+                  client.newCall(request).execute().use { response ->
+                      val respBody = response.body?.string() ?: return QuickSettings()
+                      return json.decodeFromString(respBody)
+                  }
+              }
+
+              suspend fun fire(side: String, entryPrice: Double): FireResult {
+                  val requestBody = json.encodeToString(FireRequest(side, entryPrice))
+                      .toRequestBody("application/json".toMediaType())
+                  val request = Request.Builder()
+                      .url("${baseUrl.trimEnd('/')}/api/quick/fire")
+                      .post(requestBody)
+                      .build()
+                  client.newCall(request).execute().use { response ->
+                      val respBody = response.body?.string() ?: return FireResult()
+                      return json.decodeFromString(respBody)
+                  }
+              }
+
+              suspend fun getActivity(): List<ActivityEntry> {
+                  val request = Request.Builder()
+                      .url("${baseUrl.trimEnd('/')}/api/activity")
+                      .get()
+                      .build()
+                  client.newCall(request).execute().use { response ->
+                      val body = response.body?.string() ?: return emptyList()
+                      return json.decodeFromString(body)
+                  }
               }
 
               fun updateBaseUrl(url: String) {
                   baseUrl = url
-                  retrofit = buildRetrofit(url)
-                  api = retrofit.create(ApiService::class.java)
               }
 
               fun currentBaseUrl(): String = baseUrl
-
-              suspend fun getHealth(): HealthResponse = api.getHealth()
-              suspend fun getSettings(): QuickSettings = api.getSettings()
-              suspend fun getActivity(): List<ActivityEntry> = api.getActivity()
-
-              suspend fun saveSettings(settings: QuickSettings): QuickSettings =
-                  wrapErrors { api.saveSettings(settings) }
-
-              suspend fun fire(side: String, entryPrice: Double): FireResult =
-                  wrapErrors { api.fire(FireRequest(side, entryPrice)) }
-
-              private suspend inline fun <T> wrapErrors(crossinline block: suspend () -> T): T {
-                  try {
-                      return block()
-                  } catch (e: HttpException) {
-                      val raw = e.response()?.errorBody()?.string()
-                      val message = raw?.let {
-                          runCatching { json.decodeFromString(ApiErrorBody.serializer(), it).error }
-                              .getOrNull()
-                      }
-                      throw RuntimeException(message ?: e.message() ?: "Request failed")
-                  }
-              }
           }
           EOF
 
-      # ============================================
-      # FIX 2: Correct QuickFireScreen.kt
-      # ============================================
+      # FIX: QuickFireScreen with Chart button
       - name: Fix QuickFireScreen.kt
         run: |
           cat > app/src/main/java/com/enalisis/quickfire/ui/QuickFireScreen.kt << 'EOF'
@@ -514,9 +532,7 @@ jobs:
           }
           EOF
 
-      # ============================================
-      # FIX 3: Correct MainActivity.kt
-      # ============================================
+      # FIX: MainActivity with Chart navigation
       - name: Fix MainActivity.kt
         run: |
           cat > app/src/main/java/com/enalisis/quickfire/MainActivity.kt << 'EOF'
@@ -583,9 +599,7 @@ jobs:
           }
           EOF
 
-      # ============================================
-      # FIX 4: Correct build.gradle.kts
-      # ============================================
+      # FIX: build.gradle.kts without problematic dependencies
       - name: Fix build.gradle.kts
         run: |
           cat > app/build.gradle.kts << 'EOF'
@@ -653,7 +667,6 @@ jobs:
               implementation("androidx.compose.material:material-icons-extended")
 
               implementation("com.squareup.okhttp3:okhttp:4.12.0")
-              implementation("com.squareup.retrofit2:retrofit:2.11.0")
               implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.6.0")
               implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
 
@@ -661,9 +674,7 @@ jobs:
           }
           EOF
 
-      # ============================================
-      # FIX 5: Create DeltaWebSocket.kt
-      # ============================================
+      # FIX: Create DeltaWebSocket.kt
       - name: Create DeltaWebSocket.kt
         run: |
           mkdir -p app/src/main/java/com/enalisis/quickfire/network
@@ -766,9 +777,7 @@ jobs:
           }
           EOF
 
-      # ============================================
-      # FIX 6: Create CandleChartScreen.kt
-      # ============================================
+      # FIX: Create CandleChartScreen.kt
       - name: Create CandleChartScreen.kt
         run: |
           mkdir -p app/src/main/java/com/enalisis/quickfire/ui
@@ -949,9 +958,7 @@ jobs:
           }
           EOF
 
-      # ============================================
-      # FIX 7: Create CandleChartViewModel.kt
-      # ============================================
+      # FIX: Create CandleChartViewModel.kt
       - name: Create CandleChartViewModel.kt
         run: |
           mkdir -p app/src/main/java/com/enalisis/quickfire/ui
@@ -1020,9 +1027,7 @@ jobs:
           }
           EOF
 
-      # ============================================
       # BUILD APK
-      # ============================================
       - name: Build debug APK
         run: ./gradlew assembleDebug --no-daemon
 
