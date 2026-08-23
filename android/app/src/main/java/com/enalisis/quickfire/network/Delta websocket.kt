@@ -32,7 +32,6 @@ class DeltaWebSocket(
     )
 
     fun connect(symbol: String = "BTCUSD", resolution: String = "5m") {
-        // CRITICAL FIX: Correct URL is wss://production-esocket.delta.exchange
         val request = Request.Builder()
             .url("wss://production-esocket.delta.exchange")
             .build()
@@ -50,13 +49,18 @@ class DeltaWebSocket(
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 super.onFailure(webSocket, t, response)
-                // Add reconnection logic here if needed
+                // Log the failure
+                android.util.Log.e("DeltaWebSocket", "WebSocket failure: ${t.message}", t)
+            }
+
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                super.onClosing(webSocket, code, reason)
+                // Reconnect if needed
             }
         })
     }
 
     private fun subscribeToCandles(symbol: String, resolution: String) {
-        //  CRITICAL FIX: Correct message format with "payload"
         val subscribeMessage = JSONObject().apply {
             put("type", "subscribe")
             put("payload", JSONObject().apply {
@@ -75,7 +79,6 @@ class DeltaWebSocket(
     private fun parseCandleMessage(text: String) {
         try {
             val json = JSONObject(text)
-            //  CRITICAL FIX: Check for "type" == "v2/candles" not just "candle"
             if (json.optString("type") == "v2/candles") {
                 val data = json.getJSONObject("data")
                 val candle = CandleData(
@@ -91,7 +94,7 @@ class DeltaWebSocket(
                 _candleData.tryEmit(candle)
             }
         } catch (e: Exception) {
-            // Parse error
+            android.util.Log.e("DeltaWebSocket", "Parse error: ${e.message}", e)
         }
     }
 
