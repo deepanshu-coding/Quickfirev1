@@ -31,7 +31,7 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      # 1. SAFE: Delete Duplicate Files (with space & backups)
+      # 1. SAFE: Delete Duplicate Files
       - name: Delete Duplicate Files
         run: |
           rm -f "app/src/main/java/com/enalisis/quickfire/network/Delta websocket.kt" || true
@@ -39,7 +39,7 @@ jobs:
           rm -f "app/src/main/java/com/enalisis/quickfire/ui/CandleChartScreen.kt.bak" || true
           rm -f "app/src/main/java/com/enalisis/quickfire/ui/CandleChartViewModel.kt.bak" || true
 
-      # 2. FIX: build.gradle.kts (Retrofit Included)
+      # 2. FIX: build.gradle.kts
       - name: Fix build.gradle.kts
         run: |
           cat > app/build.gradle.kts << 'EOF'
@@ -115,7 +115,7 @@ jobs:
           }
           EOF
 
-      # 3. FIX: BackendRepository.kt (Direct OkHttp, No Retrofit Converter)
+      # 3. FIX: BackendRepository.kt (Direct OkHttp)
       - name: Fix BackendRepository.kt
         run: |
           cat > app/src/main/java/com/enalisis/quickfire/network/BackendRepository.kt << 'EOF'
@@ -189,7 +189,7 @@ jobs:
           }
           EOF
 
-      # 4. FIX: ApiService.kt (Retrofit Interface Restored)
+      # 4. FIX: ApiService.kt (Retrofit Interface)
       - name: Fix ApiService.kt
         run: |
           cat > app/src/main/java/com/enalisis/quickfire/network/ApiService.kt << 'EOF'
@@ -217,52 +217,7 @@ jobs:
           }
           EOF
 
-      # 5. FIX: CandleChartViewModel.kt (Simplified Flow)
-      - name: Fix CandleChartViewModel.kt
-        run: |
-          cat > app/src/main/java/com/enalisis/quickfire/ui/CandleChartViewModel.kt << 'EOF'
-          package com.enalisis.quickfire.ui
-
-          import androidx.lifecycle.ViewModel
-          import androidx.lifecycle.viewModelScope
-          import com.enalisis.quickfire.network.DeltaWebSocket
-          import kotlinx.coroutines.launch
-          import kotlinx.coroutines.flow.MutableStateFlow
-          import kotlinx.coroutines.flow.StateFlow
-          import kotlinx.coroutines.flow.asStateFlow
-          import kotlinx.coroutines.flow.collectLatest
-
-          class CandleChartViewModel : ViewModel() {
-              private val webSocket = DeltaWebSocket()
-              private val _candles = MutableStateFlow<List<Candle>>(emptyList())
-              val candles: StateFlow<List<Candle>> = _candles.asStateFlow()
-              private val _selectedTimeframe = MutableStateFlow("5m")
-              val selectedTimeframe: StateFlow<String> = _selectedTimeframe.asStateFlow()
-
-              init {
-                  viewModelScope.launch {
-                      webSocket.fetchCandles("BTCUSD", _selectedTimeframe.value)
-                      webSocket.candleData.collect { list ->
-                          _candles.value = list
-                      }
-                  }
-              }
-
-              fun setTimeframe(timeframe: String) {
-                  _selectedTimeframe.value = timeframe
-                  viewModelScope.launch {
-                      webSocket.fetchCandles("BTCUSD", timeframe)
-                  }
-              }
-
-              override fun onCleared() {
-                  super.onCleared()
-                  webSocket.disconnect()
-              }
-          }
-          EOF
-
-      # 6. FIX: DeltaWebSocket.kt (REST API)
+      # 5. FIX: DeltaWebSocket.kt (REST API, CandleData defined here)
       - name: Fix DeltaWebSocket.kt
         run: |
           cat > app/src/main/java/com/enalisis/quickfire/network/DeltaWebSocket.kt << 'EOF'
@@ -325,13 +280,65 @@ jobs:
                   }
               }
 
-              fun disconnect() {
-                  // No-op
+              fun disconnect() { }
+          }
+          EOF
+
+      # 6. FIX: CandleChartViewModel.kt (Map CandleData to Candle)
+      - name: Fix CandleChartViewModel.kt
+        run: |
+          cat > app/src/main/java/com/enalisis/quickfire/ui/CandleChartViewModel.kt << 'EOF'
+          package com.enalisis.quickfire.ui
+
+          import androidx.lifecycle.ViewModel
+          import androidx.lifecycle.viewModelScope
+          import com.enalisis.quickfire.network.DeltaWebSocket
+          import kotlinx.coroutines.launch
+          import kotlinx.coroutines.flow.MutableStateFlow
+          import kotlinx.coroutines.flow.StateFlow
+          import kotlinx.coroutines.flow.asStateFlow
+          import kotlinx.coroutines.flow.collectLatest
+
+          class CandleChartViewModel : ViewModel() {
+              private val webSocket = DeltaWebSocket()
+              private val _candles = MutableStateFlow<List<Candle>>(emptyList())
+              val candles: StateFlow<List<Candle>> = _candles.asStateFlow()
+              private val _selectedTimeframe = MutableStateFlow("5m")
+              val selectedTimeframe: StateFlow<String> = _selectedTimeframe.asStateFlow()
+
+              init {
+                  viewModelScope.launch {
+                      webSocket.fetchCandles("BTCUSD", _selectedTimeframe.value)
+                      webSocket.candleData.collect { list ->
+                          _candles.value = list.map { data ->
+                              Candle(
+                                  timestamp = data.timestamp,
+                                  open = data.open,
+                                  high = data.high,
+                                  low = data.low,
+                                  close = data.close,
+                                  volume = data.volume
+                              )
+                          }
+                      }
+                  }
+              }
+
+              fun setTimeframe(timeframe: String) {
+                  _selectedTimeframe.value = timeframe
+                  viewModelScope.launch {
+                      webSocket.fetchCandles("BTCUSD", timeframe)
+                  }
+              }
+
+              override fun onCleared() {
+                  super.onCleared()
+                  webSocket.disconnect()
               }
           }
           EOF
 
-      # 7. FIX: CandleChartScreen.kt (Typo Check)
+      # 7. FIX: CandleChartScreen.kt
       - name: Fix CandleChartScreen.kt
         run: |
           cat > app/src/main/java/com/enalisis/quickfire/ui/CandleChartScreen.kt << 'EOF'
