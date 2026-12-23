@@ -44,7 +44,7 @@ func main() {
 	srv := api.New(qf)
 
 	addr := net.JoinHostPort(cfg.HTTPHost, strconv.Itoa(cfg.HTTPPort))
-	log.Printf("EnaLisis QuickFire backend listening on http://localhost%s (symbol=%s, env=%s, dry_run=%v)",
+	log.Printf("EnaLisis QuickFire backend listening on http://%s (symbol=%s, env=%s, dry_run=%v)",
 		addr, cfg.ProductSymbol, cfg.Environment, cfg.DryRun)
 	log.Fatal(http.ListenAndServe(addr, srv.Handler()))
 }
