@@ -9,6 +9,7 @@
 package main
 
 import (
+	"net"
 	"log"
 	"net/http"
 	"strconv"
@@ -42,7 +43,7 @@ func main() {
 
 	srv := api.New(qf)
 
-	addr := ":" + strconv.Itoa(cfg.HTTPPort)
+	addr := net.JoinHostPort(cfg.HTTPHost, strconv.Itoa(cfg.HTTPPort))
 	log.Printf("EnaLisis QuickFire backend listening on http://localhost%s (symbol=%s, env=%s, dry_run=%v)",
 		addr, cfg.ProductSymbol, cfg.Environment, cfg.DryRun)
 	log.Fatal(http.ListenAndServe(addr, srv.Handler()))
