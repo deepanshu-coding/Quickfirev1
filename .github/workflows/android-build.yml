@@ -1,0 +1,117 @@
+
+name: QuickFire Backend Deploy
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "backend/**"
+      - ".github/workflows/quickfire-deploy.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quickfire-production
+  cancel-in-progress: false
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.22"
+
+      - name: Run backend tests
+        working-directory: backend
+        run: go test ./...
+
+      - name: Build Linux server
+        working-directory: backend
+        run: |
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
+            go build -trimpath -ldflags="-s -w" \
+            -o quickfire-server ./cmd/server
+
+      - name: Configure SSH
+        env:
+          SSH_KEY: ${{ secrets.LIGHTSAIL_SSH_KEY }}
+          SERVER_HOST: ${{ secrets.LIGHTSAIL_HOST }}
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/quickfire_key
+          chmod 600 ~/.ssh/quickfire_key
+          ssh-keyscan -H "$SERVER_HOST" >> ~/.ssh/known_hosts
+
+      - name: Upload backend binary
+        env:
+          SERVER_HOST: ${{ secrets.LIGHTSAIL_HOST }}
+          SERVER_USER: ${{ secrets.LIGHTSAIL_USER }}
+        run: |
+          scp -i ~/.ssh/quickfire_key \
+            backend/quickfire-server \
+            "$SERVER_USER@$SERVER_HOST:/tmp/quickfire-server"
+
+      - name: Install and restart QuickFire
+        env:
+          SERVER_HOST: ${{ secrets.LIGHTSAIL_HOST }}
+          SERVER_USER: ${{ secrets.LIGHTSAIL_USER }}
+        run: |
+          ssh -i ~/.ssh/quickfire_key "$SERVER_USER@$SERVER_HOST" 'bash -s' <<'REMOTE'
+          set -euo pipefail
+
+          if ! sudo test -f /etc/quickfire/quickfire.env; then
+            echo "Missing /etc/quickfire/quickfire.env. Configure it first."
+            exit 1
+          fi
+
+          sudo useradd --system --no-create-home \
+            --shell /usr/sbin/nologin quickfire 2>/dev/null || true
+
+          sudo install -d -o quickfire -g quickfire -m 750 \
+            /var/lib/quickfire /opt/quickfire/bin
+
+          sudo install -o quickfire -g quickfire -m 755 \
+            /tmp/quickfire-server \
+            /opt/quickfire/bin/quickfire-server
+
+          sudo rm -f /tmp/quickfire-server
+
+          sudo tee /etc/systemd/system/quickfire.service >/dev/null <<'UNIT'
+          [Unit]
+          Description=QuickFire Delta Backend
+          After=network-online.target
+          Wants=network-online.target
+
+          [Service]
+          Type=simple
+          User=quickfire
+          Group=quickfire
+          WorkingDirectory=/var/lib/quickfire
+          EnvironmentFile=/etc/quickfire/quickfire.env
+          ExecStart=/opt/quickfire/bin/quickfire-server
+          Restart=always
+          RestartSec=3
+          NoNewPrivileges=true
+          ProtectSystem=strict
+          ProtectHome=true
+          ReadWritePaths=/var/lib/quickfire
+
+          [Install]
+          WantedBy=multi-user.target
+          UNIT
+
+          sudo systemctl daemon-reload
+          sudo systemctl enable quickfire
+          sudo systemctl restart quickfire
+          sudo systemctl --no-pager --full status quickfire
+          REMOTE
