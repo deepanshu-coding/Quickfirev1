@@ -31,8 +31,14 @@ function toast(type, title, text) {
   close.onclick = () => t.remove();
 
   t.append(body, close);
-  el("toasts").prepend(t);
 
+  const container = el("toasts");
+  container.prepend(t);
+
+  // Keep the notification stack compact during rapid BUY/SELL clicks.
+  while (container.children.length > 3) {
+    container.lastElementChild.remove();
+  }
   if (type !== "error") {
     setTimeout(() => t.remove(), 5000);
   }
