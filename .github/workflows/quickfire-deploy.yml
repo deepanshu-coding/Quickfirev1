@@ -12,13 +12,13 @@ on:
   workflow_dispatch:
     inputs:
       deploy:
-        description: "Deploy to Lightsail after validation succeeds"
+        description: "Deploy validated backend to Lightsail"
         required: true
         type: boolean
         default: false
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: quickfire-production
@@ -26,23 +26,45 @@ concurrency:
 
 jobs:
   validate:
-    name: Test and build (no server changes)
+    name: Generate checksums, test and build
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout main
         uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
 
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
           go-version: "1.22"
-          cache: true
-          cache-dependency-path: backend/go.sum
+
+      - name: Generate and commit Go checksums
+        run: |
+          set -euo pipefail
+
+          cd backend
+          go mod tidy
+          cd ..
+
+          if ! git diff --quiet -- backend/go.mod backend/go.sum; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+            git add backend/go.mod backend/go.sum
+            git commit -m "Generate Go module checksums"
+            git push origin HEAD:main
+          else
+            echo "Go module files are already up to date."
+          fi
 
       - name: Check Go dependencies
         working-directory: backend
         run: |
+          set -euo pipefail
+          test -s go.sum
           go mod download
           go mod verify
 
@@ -54,136 +76,178 @@ jobs:
         working-directory: backend
         run: go vet ./...
 
-      - name: Build Linux server
+      - name: Build Linux backend
         working-directory: backend
+        env:
+          CGO_ENABLED: "0"
+          GOOS: linux
+          GOARCH: amd64
         run: |
-          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
-            go build -trimpath -ldflags="-s -w" \
-            -o quickfire-server ./cmd/server
+          go build \
+            -trimpath \
+            -ldflags="-s -w" \
+            -o quickfire-server \
+            ./cmd/server
 
-      - name: Verify binary
-        working-directory: backend
-        run: |
           test -s quickfire-server
           file quickfire-server
-          echo "Validation and build completed. Lightsail was not changed."
 
-      - name: Upload validated binary
+      - name: Upload validated backend
         uses: actions/upload-artifact@v4
         with:
           name: quickfire-linux-amd64
           path: backend/quickfire-server
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 7
 
   deploy:
     name: Deploy to Lightsail
-    needs: validate
-    if: github.event_name == 'workflow_dispatch' && inputs.deploy == true
     runs-on: ubuntu-latest
+    needs: validate
+
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.deploy == true }}
 
     steps:
-      - name: Download validated binary
+      - name: Download validated backend
         uses: actions/download-artifact@v4
         with:
           name: quickfire-linux-amd64
-          path: artifact
+          path: ./artifact
 
-      - name: Configure SSH
+      - name: Prepare SSH
         env:
-          SSH_KEY: ${{ secrets.LIGHTSAIL_SSH_KEY }}
-          SERVER_HOST: ${{ secrets.LIGHTSAIL_HOST }}
+          SSH_PRIVATE_KEY: ${{ secrets.LIGHTSAIL_SSH_KEY }}
+          LIGHTSAIL_HOST: ${{ secrets.LIGHTSAIL_HOST }}
         run: |
           set -euo pipefail
+
+          test -n "$SSH_PRIVATE_KEY"
+          test -n "$LIGHTSAIL_HOST"
+
           mkdir -p ~/.ssh
           chmod 700 ~/.ssh
-          printf '%s\n' "$SSH_KEY" > ~/.ssh/quickfire_key
-          chmod 600 ~/.ssh/quickfire_key
-          ssh-keyscan -H "$SERVER_HOST" >> ~/.ssh/known_hosts
 
-      - name: Check server safety configuration
+          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/quickfire_key
+          chmod 600 ~/.ssh/quickfire_key
+
+          ssh-keyscan -H "$LIGHTSAIL_HOST" >> ~/.ssh/known_hosts
+
+      - name: Verify server safety settings
         env:
-          SERVER_HOST: ${{ secrets.LIGHTSAIL_HOST }}
-          SERVER_USER: ${{ secrets.LIGHTSAIL_USER }}
+          LIGHTSAIL_HOST: ${{ secrets.LIGHTSAIL_HOST }}
+          LIGHTSAIL_USER: ${{ secrets.LIGHTSAIL_USER }}
         run: |
           set -euo pipefail
-          ssh -i ~/.ssh/quickfire_key "$SERVER_USER@$SERVER_HOST" 'bash -s' <<'REMOTE'
+
+          ssh -i ~/.ssh/quickfire_key \
+            "$LIGHTSAIL_USER@$LIGHTSAIL_HOST" 'bash -s' <<'REMOTE'
           set -euo pipefail
 
-          sudo test -f /etc/quickfire/quickfire.env
-          sudo test -f /opt/quickfire/bin/quickfire-server
-          sudo systemctl cat quickfire.service >/dev/null
+          ENV_FILE="/etc/quickfire/quickfire.env"
+          BINARY="/opt/quickfire/bin/quickfire-server"
 
-          if ! sudo grep -Eiq '^[[:space:]]*DRY_RUN=(true|1|yes)[[:space:]]*$' /etc/quickfire/quickfire.env; then
-            echo "Deployment blocked: DRY_RUN is not explicitly true."
+          if ! sudo test -f "$ENV_FILE"; then
+            echo "ERROR: QuickFire environment file is missing."
             exit 1
           fi
 
-          echo "Server configuration verified. DRY_RUN is enabled."
+          if ! sudo test -x "$BINARY"; then
+            echo "ERROR: Existing QuickFire binary is missing."
+            exit 1
+          fi
+
+          if ! sudo systemctl cat quickfire.service >/dev/null 2>&1; then
+            echo "ERROR: quickfire.service is missing."
+            exit 1
+          fi
+
+          if ! sudo grep -Eq '^[[:space:]]*DRY_RUN[[:space:]]*=[[:space:]]*"?true"?[[:space:]]*$' "$ENV_FILE"; then
+            echo "ERROR: DRY_RUN=true is required. Deployment stopped."
+            exit 1
+          fi
+
+          echo "Server checks passed. DRY_RUN=true."
           REMOTE
 
-      - name: Upload validated binary
+      - name: Upload new backend
         env:
-          SERVER_HOST: ${{ secrets.LIGHTSAIL_HOST }}
-          SERVER_USER: ${{ secrets.LIGHTSAIL_USER }}
+          LIGHTSAIL_HOST: ${{ secrets.LIGHTSAIL_HOST }}
+          LIGHTSAIL_USER: ${{ secrets.LIGHTSAIL_USER }}
         run: |
           set -euo pipefail
+
+          test -s ./artifact/quickfire-server
+
           scp -i ~/.ssh/quickfire_key \
-            artifact/quickfire-server \
-            "$SERVER_USER@$SERVER_HOST:/tmp/quickfire-server"
+            ./artifact/quickfire-server \
+            "$LIGHTSAIL_USER@$LIGHTSAIL_HOST:/tmp/quickfire-server"
 
-      - name: Install, restart and health-check
+      - name: Install and restart backend
         env:
-          SERVER_HOST: ${{ secrets.LIGHTSAIL_HOST }}
-          SERVER_USER: ${{ secrets.LIGHTSAIL_USER }}
+          LIGHTSAIL_HOST: ${{ secrets.LIGHTSAIL_HOST }}
+          LIGHTSAIL_USER: ${{ secrets.LIGHTSAIL_USER }}
         run: |
           set -euo pipefail
-          ssh -i ~/.ssh/quickfire_key "$SERVER_USER@$SERVER_HOST" 'bash -s' <<'REMOTE'
+
+          ssh -i ~/.ssh/quickfire_key \
+            "$LIGHTSAIL_USER@$LIGHTSAIL_HOST" 'bash -s' <<'REMOTE'
           set -euo pipefail
 
-          BINARY=/opt/quickfire/bin/quickfire-server
-          NEW=/opt/quickfire/bin/quickfire-server.new
-          BACKUP=/opt/quickfire/bin/quickfire-server.previous
+          BINARY="/opt/quickfire/bin/quickfire-server"
+          NEW_BINARY="/tmp/quickfire-server"
+          BACKUP="/opt/quickfire/bin/quickfire-server.previous"
 
-          cleanup() {
-            sudo rm -f "$NEW" /tmp/quickfire-server
+          rollback() {
+            echo "Deployment failed. Attempting rollback."
+
+            if sudo test -f "$BACKUP"; then
+              sudo install -o quickfire -g quickfire -m 0755 "$BACKUP" "$BINARY"
+              sudo systemctl restart quickfire.service || true
+            fi
           }
-          trap cleanup EXIT
 
-          sudo install -o quickfire -g quickfire -m 755 \
-            /tmp/quickfire-server "$NEW"
-
-          sudo cp -a "$BINARY" "$BACKUP"
-          sudo mv -f "$NEW" "$BINARY"
-
-          if ! sudo systemctl restart quickfire.service; then
-            echo "Restart failed. Rolling back."
-            sudo cp -a "$BACKUP" "$BINARY"
-            sudo systemctl restart quickfire.service
+          if ! sudo test -s "$NEW_BINARY"; then
+            echo "ERROR: Uploaded binary is missing."
             exit 1
           fi
 
-          HEALTH_OK=false
+          sudo cp -a "$BINARY" "$BACKUP"
+
+          sudo install -o quickfire -g quickfire -m 0755 "$NEW_BINARY" "$BINARY"
+          sudo rm -f "$NEW_BINARY"
+
+          if ! sudo systemctl restart quickfire.service; then
+            rollback
+            exit 1
+          fi
+
+          HEALTHY=false
+
           for attempt in $(seq 1 20); do
             if sudo systemctl is-active --quiet quickfire.service \
-              && curl --silent --fail http://127.0.0.1:8080/api/health \
-                -o /tmp/quickfire-health.json \
-              && grep -Eq '"status"[[:space:]]*:[[:space:]]*"ok"' /tmp/quickfire-health.json \
-              && grep -Eq '"dry_run"[[:space:]]*:[[:space:]]*true' /tmp/quickfire-health.json; then
-              HEALTH_OK=true
+              && curl --fail --silent http://127.0.0.1:8080/api/health \
+                | grep -Eq '"status"[[:space:]]*:[[:space:]]*"ok"' \
+              && curl --fail --silent http://127.0.0.1:8080/api/health \
+                | grep -Eq '"dry_run"[[:space:]]*:[[:space:]]*true'; then
+              HEALTHY=true
               break
             fi
+
+            echo "Waiting for backend health check ($attempt/20)..."
             sleep 2
           done
 
-          if [ "$HEALTH_OK" != true ]; then
-            echo "Health check failed. Rolling back previous binary."
-            sudo cp -a "$BACKUP" "$BINARY"
-            sudo systemctl restart quickfire.service
-            sudo systemctl --no-pager --full status quickfire.service || true
+          if [ "$HEALTHY" != "true" ]; then
+            echo "ERROR: Backend health check failed."
+            sudo journalctl -u quickfire.service -n 80 --no-pager || true
+            rollback
             exit 1
           fi
 
-          echo "Deployment successful. Health check passed; DRY_RUN is true."
-          cat /tmp/quickfire-health.json
+          echo "Deployment successful."
+          sudo systemctl status quickfire.service --no-pager
           REMOTE
+
+      - name: Remove SSH key
+        if: always()
+        run: rm -f ~/.ssh/quickfire_key
