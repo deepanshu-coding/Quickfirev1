@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EnaLisis QuickFire</title>
+<link rel="icon" type="image/svg+xml" href="logo.svg">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;600&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topbar">
+  <svg class="logo" viewBox="44 58 360 70" role="img" aria-label="EnaLisis">
+<path fill="currentColor" d="M48 65h55v9H59v16h41v9H59v16h45v9H48z M112 124V82h11v6c5-5 11-7 19-7 15 0 24 8 24 22v21h-11v-20c0-9-6-14-15-14-10 0-17 6-17 15v19z M165 124l34-61h11l34 61h-13l-26.5-48-26.5 48z M248 62h11v62h-11z M268 81h11v43h-11z M336 81h11v43h-11z"/><circle fill="currentColor" cx="273.5" cy="68" r="7"/><circle fill="currentColor" cx="341.5" cy="68" r="7"/><g fill="none" stroke="currentColor" stroke-width="9.5"><path id="s" d="M328 87c-7-2-14-2-21-2-10 0-14 3-14 8s5 7 17 8 18 4 18 10-6 9-17 9c-8 0-15-1-21-3"/><path d="M396 87c-7-2-14-2-21-2-10 0-14 3-14 8s5 7 17 8 18 4 18 10-6 9-17 9c-8 0-15-1-21-3"/></g><path fill="#3b7bea" d="M188 124l16.5-26 16.5 26z"/>
+  </svg>
+  <div class="tags">
+    <span id="symbolBadge" class="tag tag-blue">—</span>
+    <span id="dryRunBadge" class="tag">…</span>
+  </div>
+</header>
+
+<main class="layout">
+  <section class="tile fire">
+    <div class="head"><h2>Quick fire</h2></div>
+    <label class="field">Entry price
+      <input type="number" id="entryPrice" class="big" step="0.5" min="0" inputmode="decimal" placeholder="65000" autofocus>
+    </label>
+    <div class="preview">
+      <dl><dt>Buy TP</dt><dd id="tpBuy">—</dd><dt>Buy SL</dt><dd id="slBuy">—</dd></dl>
+      <dl><dt>Sell TP</dt><dd id="tpSell">—</dd><dt>Sell SL</dt><dd id="slSell">—</dd></dl>
+    </div>
+    <div class="fire-row">
+      <button id="buyBtn" class="btn btn-buy">Buy</button>
+      <button id="sellBtn" class="btn btn-sell">Sell</button>
+    </div>
+    <div id="fireResult" class="result" aria-live="polite"></div>
+  </section>
+
+  <section class="tile settings">
+    <div class="head"><h2>Settings</h2><button id="toggleSettings" class="ghost">Edit</button></div>
+    <div class="grid">
+      <label class="field">Lot size<input type="number" id="lots" step="1" min="1" disabled></label>
+      <label class="field">Leverage<input type="number" id="leverage" step="1" min="1" disabled></label>
+      <label class="field">TP distance (pts)<input type="number" id="tpPoints" step="0.5" min="0" disabled></label>
+      <label class="field">SL buffer (pts)<input type="number" id="srBuffer" step="0.5" min="0" disabled></label>
+      <label class="field">Support<input type="number" id="support" step="0.5" min="0" disabled></label>
+      <label class="field">Resistance<input type="number" id="resistance" step="0.5" min="0" disabled></label>
+    </div>
+    <button id="saveSettings" class="btn btn-primary" disabled>Save settings</button>
+  </section>
+
+  <section class="tile activity">
+    <div class="head"><h2>Activity</h2></div>
+    <ul id="activityList"></ul>
+  </section>
+</main>
+
+<div id="toasts" class="toasts"></div>
+<script src="app.js"></script>
+</body>
+</html>

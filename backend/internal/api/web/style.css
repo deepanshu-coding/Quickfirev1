@@ -1,0 +1,54 @@
+:root{--bg:#161616;--layer:#262626;--field:#393939;--line:#525252;--text:#f4f4f4;--dim:#c6c6c6;--blue:#0f62fe;--link:#78a9ff;--green:#198038;--green-h:#146b30;--red:#da1e28;--red-h:#b81921;--ok:#42be65;--err:#ff8389;--warn:#f1c21b;color-scheme:dark}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);color:var(--text);font:400 .875rem/1.4 "IBM Plex Sans",system-ui,sans-serif;letter-spacing:.01em}
+.topbar{position:sticky;top:0;z-index:5;display:flex;justify-content:space-between;align-items:center;gap:1rem;min-height:3rem;padding:.5rem 1rem;border-bottom:1px solid var(--field);background:var(--bg)}
+.logo{height:1.5rem;width:auto;aspect-ratio:360/70}
+.tags{display:flex;gap:.5rem}
+.tag{padding:.25rem .75rem;border-radius:1rem;background:var(--field);font-size:.75rem}
+.tag-blue{background:#0043ce}
+.tag.live{background:#a2191f}
+.tag.dry{background:var(--warn);color:#161616}
+
+.layout{display:grid;gap:1rem;padding:1rem;max-width:90rem;margin:0 auto;grid-template-areas:"fire" "settings" "activity";grid-template-columns:minmax(0,1fr);align-items:start}
+.fire{grid-area:fire}.settings{grid-area:settings}.activity{grid-area:activity}
+@media(min-width:42rem){.layout{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-areas:"fire settings" "activity activity"}}
+@media(min-width:66rem){.layout{padding:2rem;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr) minmax(0,1fr);grid-template-areas:"settings fire activity"}}
+
+.tile{background:var(--layer);padding:1rem}
+.head{display:flex;justify-content:space-between;align-items:center;min-height:2rem;margin-bottom:1rem}
+h2{font-size:1rem;font-weight:600}
+.field{display:flex;flex-direction:column;gap:.5rem;font-size:.75rem;color:var(--dim)}
+input{width:100%;height:3rem;padding:0 1rem;border:0;border-bottom:1px solid #8d8d8d;background:var(--field);color:var(--text);font:400 1rem "IBM Plex Sans",system-ui,sans-serif}
+input.big{height:4rem;font-size:1.75rem}
+input:disabled{color:#8d8d8d;border-bottom-color:transparent}
+input:focus,button:focus-visible{outline:2px solid #fff;outline-offset:-2px}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem;margin-bottom:1rem;align-items:end}
+
+.preview{display:grid;grid-template-columns:1fr 1fr;gap:1px;margin:1rem 0}
+dl{display:grid;grid-template-columns:auto 1fr;gap:.25rem .5rem;font-size:.75rem;color:var(--dim)}
+dd{color:var(--text);font-weight:600;text-align:right;padding-right:.75rem;font-variant-numeric:tabular-nums}
+
+.btn{min-height:3rem;padding:0 1rem;border:0;color:#fff;font:inherit;text-align:left;cursor:pointer}
+.btn:disabled{background:var(--line);color:#a8a8a8;cursor:not-allowed}
+.btn-primary{width:100%;background:var(--blue)}
+.btn-primary:enabled:hover{background:#0353e9}
+.fire-row{display:grid;grid-template-columns:1fr 1fr;gap:1rem}
+.btn-buy,.btn-sell{min-height:5rem;font-size:1.25rem;font-weight:600;touch-action:manipulation}
+.btn-buy{background:var(--green)}.btn-buy:enabled:hover{background:var(--green-h)}
+.btn-sell{background:var(--red)}.btn-sell:enabled:hover{background:var(--red-h)}
+.ghost{background:none;border:0;color:var(--link);font:inherit;padding:.5rem 1rem;cursor:pointer}
+.ghost:hover{background:var(--field)}
+.result{margin-top:1rem;font-size:.8125rem;color:var(--dim);overflow-wrap:anywhere}
+
+#activityList{list-style:none;max-height:28rem;overflow:auto}
+#activityList li{padding:.75rem;border-bottom:1px solid var(--field);border-left:3px solid transparent;color:var(--dim);overflow-wrap:anywhere}
+#activityList li.order{border-left-color:var(--blue);color:var(--text)}
+#activityList li.error{border-left-color:var(--err);color:var(--err)}
+#activityList li.empty{color:#a8a8a8}
+.ts{display:block;font-size:.75rem;color:#8d8d8d}
+
+.toasts{position:fixed;z-index:10;top:3.5rem;right:1rem;width:min(22rem,calc(100% - 2rem));display:flex;flex-direction:column;gap:.5rem}
+.toast{display:flex;gap:.5rem;background:#393939;border-left:3px solid var(--link);padding:.75rem 0 .75rem 1rem;box-shadow:0 2px 6px #0008}
+.toast.success{border-color:var(--ok)}.toast.error{border-color:var(--err)}.toast.warning{border-color:var(--warn)}
+.toast div{flex:1;overflow-wrap:anywhere}.toast strong{display:block}
+.toast button{align-self:start;background:none;border:0;color:var(--text);font-size:1.25rem;padding:0 .75rem;cursor:pointer}
