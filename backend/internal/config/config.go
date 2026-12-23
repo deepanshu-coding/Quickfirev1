@@ -33,6 +33,7 @@ type Config struct {
 	SRBufferPts   float64 // extra points beyond support/resistance for the SL
 
 	// Server
+	HTTPHost string
 	HTTPPort int
 
 	// Safety
@@ -87,6 +88,7 @@ func Load() (*Config, error) {
 		SRBufferPts:   getEnvFloat("SR_BUFFER_POINTS", 10),
 
 		HTTPPort: getEnvInt("HTTP_PORT", 8080),
+		HTTPHost: getEnv("HTTP_HOST", "127.0.0.1"),
 		DryRun:   getEnvBool("DRY_RUN", true),
 	}
 
