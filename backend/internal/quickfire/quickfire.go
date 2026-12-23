@@ -236,17 +236,35 @@ func (s *Service) Fire(side string, entryPrice float64) (*FireResult, error) {
 		OrderID: order.ID, State: order.State, LatencyMs: latency,
 	}, nil
 }
-
-// Log appends one line to the in-memory activity log (capped at 300 lines).
+//auto activity cleaner
 func (s *Service) Log(level, message string) {
 	s.logMu.Lock()
 	defer s.logMu.Unlock()
-	s.activity = append(s.activity, ActivityEntry{Time: time.Now(), Level: level, Message: message})
+
+	now := time.Now()
+	cutoff := now.Add(-time.Hour)
+
+	// Remove activity entries older than one hour.
+	kept := s.activity[:0]
+	for _, entry := range s.activity {
+		if entry.Time.After(cutoff) {
+			kept = append(kept, entry)
+		}
+	}
+	s.activity = kept
+
+	// Add the new activity entry.
+	s.activity = append(s.activity, ActivityEntry{
+		Time:    now,
+		Level:   level,
+		Message: message,
+	})
+
+	// Keep the existing 300-entry safety limit.
 	if len(s.activity) > 300 {
 		s.activity = s.activity[len(s.activity)-300:]
 	}
 }
-
 // Activity returns the log, most recent first.
 func (s *Service) Activity() []ActivityEntry {
 	s.logMu.RLock()
